@@ -42,7 +42,14 @@ test("03 · Cobro electrónico exige referencia y no aumenta el efectivo físico
 });
 test("04 · Pago dividido se acredita atómicamente, respeta saldo y registra cada medio una vez",async()=>{
   const session=await open(),id=await product(),s=await sale(id,session),parts=[{paymentMethod:"CASH",amountCents:600,cashReceivedCents:1000},{paymentMethod:"GETNET",amountCents:400,reference:"FOLIO-PRUEBA"}];
-  const paid=await value(await pay(s,session,parts),201);assert.equal(paid.paymentMethod,"MIXED");assert.equal(paid.payments.length,2);assert.equal(paid.balanceCents,0);assert.equal((await stock(id)).on_hand,9);
+  const key = randomUUID();
+  const paid=await value(await pay(s,session,parts,key),201);assert.equal(paid.paymentMethod,"MIXED");assert.equal(paid.payments.length,2);assert.equal(paid.balanceCents,0);assert.equal((await stock(id)).on_hand,9);
+  const recovered = await value(await http(`/api/sales/${s.id}/payments`, { key }));
+  assert.deepEqual(recovered.paymentIds, paid.registeredPaymentIds);
+  assert.deepEqual(recovered.paymentIds, paid.payments.map((payment) => payment.id));
+  assert.deepEqual((await value(await http(`/api/sales/${s.id}/payments`))).paymentIds, []);
+  assert.deepEqual((await value(await http(`/api/sales/${s.id}/payments`, { key, cookie: staff }))).paymentIds, []);
+  assert.equal((await pay(s,session,parts)).status,409);
   const cash=await value(await http(`/api/cash-register/${session.id}`));assert.equal(cash.expectedAmountCents,700);assert.equal(cash.receivedCents,1000);assert.equal(cash.byMethod.GETNET,400);
   const other=await sale(await product(),session);assert.equal((await pay(other,session,[{paymentMethod:"CASH",amountCents:800,cashReceivedCents:800},{paymentMethod:"GETNET",amountCents:400,reference:"F"}])).status,409);assert.equal(await db.sale_payments.count({where:{sale_id:other.id}}),0);
 });
@@ -68,16 +75,23 @@ test("07 · Descuadre exige observación y el cierre original no acepta importes
   const persisted=await value(await http(`/api/cash-register/${session.id}`));assert.equal(persisted.closingCountedCents,90);assert.equal(persisted.expectedAmountCents,100);
 });
 test("08 · Saldos pendientes se identifican al cerrar y un cobro posterior pertenece a la nueva sesión",async()=>{
-  const session=await open(),s=await sale(await product(),session);await value(await pay(s,session,[{paymentMethod:"BANK_TRANSFER",amountCents:400,reference:"ABONO-SINTETICO"}]),201);
+  const session=await open(),s=await sale(await product(),session);
+  const listByState = (state) => http(`/api/sales?branchId=${a}&origin=IN_STORE&view=history&search=%23${s.saleNumber}&paymentState=${state}`).then((response) => value(response));
+  assert.deepEqual((await listByState("unpaid")).items.map((item) => item.id), [s.id]);
+  await value(await pay(s,session,[{paymentMethod:"BANK_TRANSFER",amountCents:400,reference:"ABONO-SINTETICO"}]),201);
+  assert.deepEqual((await listByState("partial")).items.map((item) => item.id), [s.id]);
+  assert.equal((await listByState("unpaid")).total, 0);
   assert.equal((await http(`/api/cash-register/${session.id}/close`,{method:"POST",body:{closingCountedCents:100}})).status,400);
   const closed=await value(await http(`/api/cash-register/${session.id}/close`,{method:"POST",body:{closingCountedCents:100,closingNotes:"Saldo pendiente entregado al próximo turno"}}));assert.equal(closed.pending[0].balanceCents,600);
   const next=await open();await value(await pay(s,next,[{paymentMethod:"CASH",amountCents:600,cashReceivedCents:1000}]),201);
+  assert.deepEqual((await listByState("paid")).items.map((item) => item.id), [s.id]);
   const snapshot=await value(await http(`/api/cash-register/${session.id}`));assert.equal(snapshot.receivedCents,400);assert.equal(snapshot.pending[0].balanceCents,600);assert.equal((await value(await http(`/api/cash-register/${next.id}`))).cashPaymentsCents,600);
 });
 test("09 · Empleado solo opera su caja asignada y no consulta ventas o comprobantes de otra sucursal",async()=>{
   const other=await open({branchId:b}),s=await sale(await product(),other);await value(await pay(s,other),201);
   assert.equal((await http(`/api/cash-register/${other.id}`,{cookie:staff})).status,403);assert.equal((await http(`/api/cash-register/terminals?branchId=${b}`,{cookie:staff})).status,403);
   assert.equal((await http(`/api/sales/${s.id}`,{cookie:staff})).status,403);assert.equal((await http(`/api/sales/${s.id}/receipt`,{cookie:staff,method:"POST",body:{}})).status,403);
+  assert.equal((await http(`/api/sales/${s.id}/payments`, { cookie: staff })).status, 403);
   assert.equal((await http(`/api/cash-register?history=true&consolidated=true`,{cookie:staff})).status,403);
   const own=await open({cookie:staff});await value(await movement(own,"MANUAL_IN",10,"Ingreso propio",randomUUID(),staff));assert.equal((await http(`/api/cash-register/${(await open()).id}`,{cookie:staff})).status,403);
   const listed=await value(await http("/api/sales?pageSize=100",{cookie:staff}));assert.ok(!listed.items.some((sale)=>sale.id===s.id));
@@ -98,6 +112,10 @@ test("10 · Cliente comercial conserva historial y el mismo RUT normalizado no s
 test("11 · Cotización valida precio vigente y se convierte una vez conservando número, cliente e historial",async()=>{
   const session=await open(),id=await product(),quote=await sale(id,session,{operation:"QUOTATION",customerId:evaluation.customerId});assert.equal((await stock(id)).reserved,0);
   await db.products.update({where:{id},data:{unit_price_cents:1200}});assert.equal((await http(`/api/sales/${quote.id}/confirm`,{method:"POST"})).status,409);
+  const stale = await http("/api/sales", { method: "POST", body: { operation: "SALE", branchId: a, expectedTotalCents: 1000, items: [{ productId: id, quantity: 1 }] } });
+  assert.equal(stale.status, 409);
+  assert.equal((await stale.json()).error.code, "SALE_PRICE_CHANGED");
+  assert.equal((await stock(id)).reserved, 0);
   const updated=await value(await http(`/api/sales/${quote.id}`,{method:"PATCH",body:{branchId:a,customerId:evaluation.customerId,items:[{productId:id,quantity:1}]}}));assert.equal(updated.totalCents,1200);
   const responses=await Promise.all([http(`/api/sales/${quote.id}/confirm`,{method:"POST"}),http(`/api/sales/${quote.id}/confirm`,{method:"POST"})]);for(const r of responses)assert.equal((await value(r)).id,quote.id);
   assert.equal((await stock(id)).reserved,1);assert.equal(await db.sale_events.count({where:{sale_id:quote.id,event_type:"STATUS_CHANGED"}}),1);
@@ -129,4 +147,45 @@ test("16 · Descuento aprobado permanece en su cotización y la autorización no
   assert.equal((await http("/api/sales",{method:"POST",body:{operation:"SALE",branchId:a,items:[{productId:id,quantity:1}],discount}})).status,409);
   const confirmed=await value(await http(`/api/sales/${quote.id}/confirm`,{method:"POST"}));assert.equal(confirmed.discount.amountCents,100);assert.equal(confirmed.totalCents,900);
   await value(await pay(quote,session,[{paymentMethod:"BANK_TRANSFER",amountCents:900,reference:"COBRO-CON-DESCUENTO-SINTETICO"}]),201);
+});
+
+test("17 · La búsqueda exacta por SKU se aplica antes de paginar y conserva disponibilidad autorizada", async () => {
+  const id = await product();
+  const exact = await db.products.findUniqueOrThrow({ where: { id } });
+  await db.products.createMany({ data: Array.from({ length: 14 }, (_, index) => ({
+    sku: `${exact.sku}-${index}`,
+    name: `A Accesorio sintético ${index}`,
+    category: "ACCESSORY",
+    unit_price_cents: 1000,
+    inventory_mode: "ON_DEMAND",
+    is_test_data: true,
+    created_by: evaluation.adminId,
+    updated_by: evaluation.adminId,
+  })) });
+  const params = new URLSearchParams({ sku: exact.sku.toLowerCase(), isActive: "true", pageSize: "1" });
+  const results = await value(await http(`/api/products?${params}`, { cookie: staff }));
+  assert.equal(results.total, 1);
+  assert.equal(results.items[0].id, id);
+  assert.deepEqual(results.items[0].availability.branches.map((branch) => branch.id), [a]);
+});
+
+test("18 · Venta sin cliente ni receta reserva múltiples productos y liquida el ticket una vez", async () => {
+  const session = await open();
+  const frame = await product();
+  const secondFrame = await product();
+  const ticket = await sale(frame, session, { expectedTotalCents: 3000, items: [
+    { productId: frame, quantity: 2 }, { productId: secondFrame, quantity: 1 },
+  ] });
+  assert.equal(ticket.customer, null);
+  assert.equal(ticket.patient, null);
+  assert.equal(ticket.prescription, null);
+  assert.equal((await stock(frame)).reserved, 2);
+  assert.equal((await stock(secondFrame)).reserved, 1);
+  const payment = await value(await pay(ticket, session, [{ paymentMethod: "CASH", amountCents: 3000, cashReceivedCents: 4000 }]), 201);
+  assert.equal(payment.status, "PAID");
+  assert.equal(payment.payments[0].changeCents, 1000);
+  assert.equal((await stock(frame)).on_hand, 8);
+  assert.equal((await stock(secondFrame)).on_hand, 9);
+  assert.equal((await stock(frame, b)).on_hand, 10);
+  assert.equal((await stock(secondFrame, b)).reserved, 0);
 });

@@ -47,6 +47,7 @@ async function openPanel(page, { main, busyTerminal }) {
   const terminal = cash.getByRole("combobox", { name: "Punto de cobro" });
   const expectedCash = cash.getByText("Efectivo esperado", { exact: true });
   await expect(terminal).toHaveValue(busyTerminal.id);
+  await cash.getByText("Administrar caja", { exact: true }).click();
   await expect(expectedCash).toBeVisible();
   await terminal.selectOption(busyTerminal.id);
   await expect(expectedCash).toBeVisible();
@@ -262,6 +263,7 @@ test("Paginación de Caja reintenta el historial y abre un cierre de la última 
   await page.goto("/app/ventas");
   await page.getByRole("combobox", { name: "Sucursal de la venta", exact: true }).selectOption(local.main.id);
   const cash = cashPanel(page);
+  await cash.getByText("Administrar caja", { exact: true }).click();
   const history = cash.getByRole("region", { name: "Historial de sesiones de caja" });
   const historyRequest = (url) => url.pathname === "/api/cash-register" && url.searchParams.get("history") === "true"
     && url.searchParams.get("branchId") === local.main.id;
