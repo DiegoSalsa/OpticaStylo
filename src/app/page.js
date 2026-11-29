@@ -92,7 +92,7 @@ export default function HomePage() {
               <div className={styles.photoShade} />
               <div className={styles.cardCopy}>
                 <span>Popular</span>
-                <h3>Marcos de Receta</h3>
+                <h3>Marcos</h3>
                 <p>
                   Explorar colección <Icon name="arrow" size={15} />
                 </p>
