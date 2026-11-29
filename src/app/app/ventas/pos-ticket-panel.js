@@ -2,7 +2,7 @@
 
 import Icon from "@/components/ui/icon";
 import DiscountAuthorizationPanel from "./discount-authorization-panel";
-import { lensMountLabel } from "./pos-form-model";
+import { lensMountLabel, operationLabel } from "./pos-form-model";
 import PosPaymentPanel from "./pos-payment-panel";
 import PosPrescriptionPanel from "./pos-prescription-panel";
 
@@ -39,10 +39,10 @@ export default function PosTicketPanel({ model }) {
     <aside className="app-card pos-ticket">
       <div className="ticket-head">
         <div>
-          <p className="eyebrow">Detalle</p>
+          <p className="eyebrow">{sale?.status === "PENDING" ? "Cobrar" : "Revisar venta"}</p>
           <h2>{sale ? `Venta N.º ${sale.saleNumber}` : "Nueva venta"}</h2>
         </div>
-        {sale && <span className="status-chip">{sale.status}</span>}
+        {sale && <span className="status-chip">{operationLabel(sale)}</span>}
       </div>
       <div className="ticket-lines">
         {lines.length === 0 ? (
@@ -56,6 +56,7 @@ export default function PosTicketPanel({ model }) {
               <div>
                 <strong>{line.name}</strong>
                 <small>{money.format(line.unitPriceCents)} c/u</small>
+                {canEdit && <button className="text-button" aria-label={`Quitar ${line.name}`} onClick={() => quantity(line.id, 0)} type="button">Quitar</button>}
                 {lensMountLabel(line, lines) && (
                   <small className="ticket-line-mount">
                     {lensMountLabel(line, lines)}
@@ -64,7 +65,7 @@ export default function PosTicketPanel({ model }) {
               </div>
               <div className="quantity">
                 <button
-                  aria-label={`Quitar ${line.name}`}
+                  aria-label={`Restar una unidad de ${line.name}`}
                   disabled={!canEdit}
                   onClick={() => quantity(line.id, line.quantity - 1)}
                   type="button"
@@ -105,7 +106,9 @@ export default function PosTicketPanel({ model }) {
           corresponde.
         </p>
       )}
-      <PosPrescriptionPanel model={model} />
+      {(!sale || sale.status === "QUOTATION") ? <PosPrescriptionPanel model={model} />
+        : sale.prescription ? <p>Receta interna vinculada · Versión {sale.prescription.version}</p>
+          : sale.externalPrescription && <p>Receta externa vinculada.</p>}
       <div className="discount-box">
         <label className="field">
           <span>Descuento manual (CLP)</span>
@@ -144,11 +147,14 @@ export default function PosTicketPanel({ model }) {
                 .
               </p>
             ) : discountReason.trim() ? (
-              <DiscountAuthorizationPanel
-                amountCents={Number(discountCents)}
-                onAuthorized={setDiscountAuthorization}
-                reason={discountReason}
-              />
+              <>
+                <p>Pendiente de aprobación comercial.</p>
+                <DiscountAuthorizationPanel
+                  amountCents={Number(discountCents)}
+                  onAuthorized={setDiscountAuthorization}
+                  reason={discountReason}
+                />
+              </>
             ) : (
               <small>
                 Indica el motivo antes de solicitar la autorización puntual.
@@ -196,7 +202,7 @@ export default function PosTicketPanel({ model }) {
           </button>
           <button
             className="app-button app-button--soft ticket-action"
-            disabled={pending || !canSell || draftIncomplete}
+            disabled={pending || !canSell || !model.branchId || draftIncomplete}
             onClick={() => saveOperation("QUOTATION")}
             type="button"
           >

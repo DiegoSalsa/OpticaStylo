@@ -5,6 +5,15 @@ import CommercialProfile from "@/components/customers/commercial-profile";
 import Icon from "@/components/ui/icon";
 import { ADULT_BIRTH_DATE_CUTOFF, customerDetails } from "./pos-form-model";
 
+const CATEGORIES = [
+  ["ALL", "Todo"],
+  ["FRAME", "Marcos"],
+  ["PRESCRIPTION_LENS", "Cristales"],
+  ["TREATMENT", "Tratamientos"],
+  ["ACCESSORY", "Accesorios"],
+  ["OTHER", "Otros"],
+];
+
 export default function PosCatalogPanel({ model }) {
   const {
     activeCategory,
@@ -49,11 +58,10 @@ export default function PosCatalogPanel({ model }) {
 
   return (
     <section className="pos-workspace">
-      <article className="app-card pos-section">
+      {(!model.sale || model.sale.status === "QUOTATION") && <article className="app-card pos-section">
         <div className="pos-title">
-          <span>1</span>
           <div>
-            <h2>Productos</h2>
+            <h2>Preparar ticket</h2>
             <p>
               Precios controlados y existencias del local. Se revalidan al confirmar la venta.
             </p>
@@ -63,12 +71,14 @@ export default function PosCatalogPanel({ model }) {
           <Icon name="receipt" size={18} />
           <input
             aria-label="Ingresar SKU con escáner"
+            disabled={!canEdit || !model.branchId}
+            maxLength={80}
             placeholder="Escanear SKU y presionar Enter"
             ref={scannerRef}
           />
           <button
             className="app-button app-button--primary"
-            disabled={!canEdit}
+            disabled={!canEdit || !model.branchId}
             type="submit"
           >
             Agregar
@@ -78,6 +88,7 @@ export default function PosCatalogPanel({ model }) {
           <Icon name="search" size={18} />
           <input
             aria-label="Buscar productos"
+            disabled={!canEdit || !model.branchId}
             onChange={(event) => setProductSearch(event.target.value)}
             placeholder="Buscar marcos, accesorios o SKU"
             value={productSearch}
@@ -87,49 +98,27 @@ export default function PosCatalogPanel({ model }) {
           className="product-categories"
           aria-label="Filtrar catálogo por categoría"
         >
-          <button
-            className={activeCategory === "ALL" ? "active" : ""}
-            onClick={() => setActiveCategory("ALL")}
-            type="button"
-          >
-            Todo
-          </button>
-          {[...new Set(products.items.map((item) => item.category))].map(
-            (category) => (
+          {CATEGORIES.map(
+            ([category, label]) => (
               <button
+                aria-pressed={activeCategory === category}
                 className={activeCategory === category ? "active" : ""}
                 key={category}
                 onClick={() => setActiveCategory(category)}
                 type="button"
               >
-                {category === "FRAME"
-                  ? "Marcos"
-                  : category === "PRESCRIPTION_LENS"
-                    ? "Lentes"
-                    : category === "TREATMENT"
-                      ? "Tratamientos"
-                      : category === "ACCESSORY"
-                        ? "Accesorios"
-                        : "Otros"}
+                {label}
               </button>
             ),
           )}
         </div>
-        <div className="product-results">
-          {products.loading ? (
+        {activeCategory !== "PRESCRIPTION_LENS" && <div className="product-results">
+          {!model.branchId ? <p>Selecciona una sucursal para consultar el catálogo.</p> : products.loading ? (
             <p>Cargando productos…</p>
           ) : products.error ? (
             <p className="inline-error">{products.error}</p>
-          ) : (
-            products.items
-              .filter(
-                (item) =>
-                  item.isActive &&
-                  item.category !== "PRESCRIPTION_LENS" &&
-                  (activeCategory === "ALL" ||
-                    item.category === activeCategory),
-              )
-              .map((item) => (
+          ) : !products.items.length ? <p>No hay productos que coincidan.</p> : (
+            products.items.map((item) => (
                 <button
                   disabled={!canEdit || !model.productStock(item).available || (model.productStock(item).quantity!==null&&(model.lines.find((l)=>l.id===item.id)?.quantity??0)>=model.productStock(item).quantity)}
                   key={item.id}
@@ -155,13 +144,12 @@ export default function PosCatalogPanel({ model }) {
                 </button>
               ))
           )}
-        </div>
+        </div>}
         <div className="lens-configuration">
           <div>
             <strong>Cristales para una montura</strong>
             <p>
-              Se agregan como opción del marco vendido o de la montura del
-              cliente; no se venden sueltos.
+              Selecciona el marco vendido o la montura del cliente.
             </p>
           </div>
           {lensOptions.loading ? (
@@ -183,6 +171,7 @@ export default function PosCatalogPanel({ model }) {
                     .map((item) => (
                       <option key={item.id} value={item.id}>
                         {item.name} · {money.format(item.unitPriceCents)}
+                        {model.productStock(item).available ? (model.productStock(item).quantity == null ? " · Bajo pedido" : ` · ${model.productStock(item).quantity} disponibles`) : " · No disponible"}
                         {item.isTestData ? " · Datos de prueba" : ""}
                       </option>
                     ))}
@@ -208,7 +197,7 @@ export default function PosCatalogPanel({ model }) {
               <div className="lens-configuration-actions">
                 <button
                   className="app-button app-button--primary"
-                  disabled={!canEdit}
+                  disabled={!canEdit || !selectedLensId || !model.productStock(lensOptions.items.find((item) => item.id === selectedLensId)).available}
                   onClick={addConfiguredLens}
                   type="button"
                 >
@@ -220,10 +209,9 @@ export default function PosCatalogPanel({ model }) {
             <p>No hay opciones de cristales configuradas para esta caja.</p>
           )}
         </div>
-      </article>
+      </article>}
       <details className="app-card pos-section pos-customer"><summary>{customer ? `Cliente: ${customer.firstNames} ${customer.lastNames ?? ""}` : "Cliente e historial (opcional)"}</summary>
         <div className="pos-title">
-          <span>2</span>
           <div>
             <h2>Cliente opcional</h2>
             <p>
@@ -303,6 +291,7 @@ export default function PosCatalogPanel({ model }) {
                     customers.items.map((item) => (
                       <button
                         key={item.id}
+                        disabled={!canEdit}
                         onClick={() => chooseCustomer(item)}
                         type="button"
                       >
@@ -327,7 +316,6 @@ export default function PosCatalogPanel({ model }) {
       {attachPrescription && offersPrescriptionAttachment && (
         <article className="app-card pos-section">
           <div className="pos-title">
-            <span>3</span>
             <div>
               <h2>Paciente</h2>
               <p>
@@ -457,6 +445,7 @@ export default function PosCatalogPanel({ model }) {
                     patients.items.map((item) => (
                       <button
                         key={item.id}
+                        disabled={!canEdit}
                         onClick={() => choosePatient(item)}
                         type="button"
                       >

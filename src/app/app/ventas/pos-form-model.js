@@ -11,6 +11,21 @@ export const PAYMENT_METHODS = [
   ["GETNET", "Getnet"],
 ];
 
+export function quotationExpired(sale) {
+  return sale?.status === "QUOTATION" && Boolean(sale.quotationValidUntil)
+    && new Date(sale.quotationValidUntil).getTime() <= Date.now();
+}
+
+export function operationLabel(sale) {
+  if (sale.status === "QUOTATION") {
+    if (quotationExpired(sale)) return "Cotización vencida";
+    if (sale.discount?.amountCents > 0 && !sale.discount.authorizedBy) return "Pendiente de aprobación comercial";
+    return "Cotización vigente";
+  }
+  if (sale.status === "PENDING") return sale.paidCents > 0 ? "Parcialmente pagada" : "Pendiente de cobro";
+  return { PAID: "Pagada", IN_PREPARATION: "Pagada · En preparación", READY: "Pagada · Lista", DELIVERED: "Pagada · Entregada", CANCELLED: "Cancelada" }[sale.status] ?? sale.status;
+}
+
 const EMPTY_EYE = { addition: "", axis: "", cylinder: "0", sphere: "0" };
 
 export const EMPTY_EXTERNAL_PRESCRIPTION = {

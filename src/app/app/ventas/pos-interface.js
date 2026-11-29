@@ -9,6 +9,7 @@ import CashRegisterPanel from "./cash-register-panel";
 import PosCatalogPanel from "./pos-catalog-panel";
 import PosTicketPanel from "./pos-ticket-panel";
 import OrderDetail from "../pedidos/order-detail";
+import { operationLabel, quotationExpired } from "./pos-form-model";
 
 export default function PosInterface({ model }) {
   const {
@@ -26,16 +27,23 @@ export default function PosInterface({ model }) {
     showQuotations,
   } = model;
 
+  function showSales() {
+    setShowQuotations("SALES");
+    setQuotationQuery("");
+    quotationList.setFilters({});
+  }
+
   return (
     <>
       <header className="app-heading">
         <div>
           <p className="eyebrow">Mostrador</p>
           <h1>Ventas y cotizaciones</h1>
-          <p>Venta comercial, clara y sin tareas clínicas o de agenda.</p>
         </div>
         <div className="pos-heading-actions">
-          <button className="app-button app-button--soft" type="button" onClick={()=>setShowQuotations("SALES")}>Consultar ventas</button>
+          <button className="app-button app-button--soft" type="button" onClick={showSales}>Consultar ventas</button>
+          {model.hasPausedTicket && <button className="app-button app-button--soft" disabled={pending} type="button" onClick={model.resumeTicket}>Recuperar ticket pausado</button>}
+          {!model.sale && model.lines.length > 0 && <button className="app-button app-button--soft" disabled={pending} type="button" onClick={model.pauseTicket}>Pausar ticket</button>}
           <Link className="app-button app-button--soft" href="/app/reportes">
             <Icon name="chart" size={16} /> Reportes
           </Link>
@@ -49,6 +57,7 @@ export default function PosInterface({ model }) {
           </button>
           <button
             className="app-button app-button--primary"
+            disabled={pending}
             onClick={reset}
             type="button"
           >
@@ -66,7 +75,7 @@ export default function PosInterface({ model }) {
           <div className="quotation-heading">
             <div>
               <p className="eyebrow">Seguimiento comercial</p>
-              <h2>{showQuotations === "SALES" ? "Ventas de la sucursal" : "Cotizaciones abiertas"}</h2>
+              <h2>{showQuotations === "SALES" ? "Ventas de la sucursal" : "Cotizaciones"}</h2>
             </div>
             <button
               className="text-button"
@@ -76,22 +85,28 @@ export default function PosInterface({ model }) {
               Cerrar
             </button>
           </div>
-          <form className="directory-search" onSubmit={(event) => { event.preventDefault(); quotationList.setFilters({ search: quotationQuery.trim() }); }}>
+          <form className="directory-search" onSubmit={(event) => { event.preventDefault(); quotationList.setFilters({ ...quotationList.filters, search: quotationQuery.trim() }); }}>
             <input aria-label={showQuotations === "SALES" ? "Buscar ventas" : "Buscar cotizaciones"} maxLength={100} placeholder="N.º de venta o cliente" value={quotationQuery} onChange={(event) => setQuotationQuery(event.target.value)} />
+            {showQuotations === "SALES" && <label className="field"><span>Estado de cobro</span>
+              <select value={quotationList.filters.paymentState ?? ""} onChange={(event) => quotationList.setFilters({ search: quotationQuery.trim(), ...(event.target.value && { paymentState: event.target.value }) })}>
+                <option value="">Todas las ventas</option><option value="unpaid">Pendientes de cobro</option><option value="partial">Parcialmente pagadas</option><option value="paid">Pagadas</option>
+              </select>
+            </label>}
             <button className="app-button" type="submit">Buscar</button>
           </form>
           {quotationList.status === "loading" ? (
-            <p className="quotation-empty">Cargando cotizaciones…</p>
-          ) : quotationList.status === "error" ? null : quotationList.items.length ? (
+            <p className="quotation-empty">Cargando operaciones…</p>
+          ) : quotationList.status === "error" ? <p className="inline-error" role="alert">{quotationList.error}</p> : quotationList.items.length ? (
             <div className="quotation-list">
               {quotationList.items.map((quotation) => (
                 <article key={quotation.id}>
                   <div>
-                    <strong>{quotation.status === "QUOTATION" ? "Cotización" : "Venta"} N.º {quotation.saleNumber} · {({QUOTATION:"Cotizada",PENDING:"Pendiente",PAID:"Pagada",IN_PREPARATION:"En preparación",READY:"Lista",DELIVERED:"Entregada",CANCELLED:"Cancelada"})[quotation.status]}</strong>
+                    <strong>{quotation.status === "QUOTATION" ? "Cotización" : "Venta"} N.º {quotation.saleNumber} · {operationLabel(quotation)}</strong>
                     <small>
                       {quotation.customer
                         ? `${quotation.customer.firstNames} ${quotation.customer.lastNames}`
-                        : "Venta de solo marco sin cliente registrado"}
+                        : "Sin cliente registrado"}
+                      {quotation.status === "PENDING" ? ` · Saldo ${money.format(quotation.balanceCents)}` : ""}
                       {quotation.quotationValidUntil
                         ? ` · válida hasta ${new Date(quotation.quotationValidUntil).toLocaleDateString("es-CL")}`
                         : ""}
@@ -99,7 +114,7 @@ export default function PosInterface({ model }) {
                   </div>
                   <b>{money.format(quotation.totalCents)}</b>
                   <button className="text-button" type="button" onClick={()=>model.setHistorySaleId(quotation.id)}>Ver detalle de venta</button>
-                  {["QUOTATION","PENDING"].includes(quotation.status)&&
+                  {(quotation.status === "PENDING" || (quotation.status === "QUOTATION" && !quotationExpired(quotation))) &&
                   <button
                     className="app-button app-button--primary"
                     disabled={pending}
@@ -112,13 +127,13 @@ export default function PosInterface({ model }) {
               ))}
             </div>
           ) : (
-            <p className="quotation-empty">{quotationList.filters.search ? "No hay cotizaciones coincidentes." : "No hay cotizaciones abiertas."}</p>
+            <p className="quotation-empty">No hay operaciones que coincidan.</p>
           )}
-          <Pagination {...quotationList} label="cotizaciones" />
+          <Pagination {...quotationList} label={showQuotations === "SALES" ? "ventas" : "cotizaciones"} />
         </section>
       )}
-      <section className="app-card pos-branch"><label className="field"><span>Sucursal de la venta</span><select disabled={pending || Boolean(model.sale && model.sale.status !== "QUOTATION")} value={model.branchId} onChange={(event)=>{model.setBranchId(event.target.value);setCashRegister(null);}}><option value="">Selecciona una sucursal</option>{model.branches.map((branch)=><option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label><p>El ticket y los cobros se registran en esta sucursal.</p></section>
-      {canSell && <CashRegisterPanel key={model.branchId} branchId={model.branchId} revision={model.stockRevision} onChange={setCashRegister} />}
+      <section className="app-card pos-branch"><label className="field"><span>Sucursal de la venta</span><select disabled={pending || Boolean(model.sale && model.sale.status !== "QUOTATION")} value={model.branchId} onChange={(event)=>model.changeBranch(event.target.value)}><option value="">Selecciona una sucursal</option>{model.branches.map((branch)=><option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label></section>
+      {(canSell || model.canPay) && <CashRegisterPanel key={model.branchId} branchId={model.branchId} revision={model.stockRevision} onChange={setCashRegister} />}
       <div className="pos-layout">
         <PosCatalogPanel model={model} />
         <PosTicketPanel model={model} />

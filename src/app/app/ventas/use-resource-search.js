@@ -5,22 +5,22 @@ import { useEffect, useState } from "react";
 import { readResponse } from "@/components/internal/internal-shell";
 
 export default function useResourceSearch(endpoint, search, extraParams = "", enabled = true) {
-  const [state, setState] = useState({ error: "", items: [], loading: true });
+  const [state, setState] = useState(null);
+  const key = JSON.stringify([endpoint, extraParams, search]);
 
   useEffect(() => {
     if(!enabled)return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      setState((value) => ({ ...value, error: "", loading: true }));
       const query = new URLSearchParams(extraParams);
-      query.set("pageSize", "12");
+      if (!query.has("pageSize")) query.set("pageSize", "12");
       query.set("search", search);
-      fetch(`${endpoint}?${query}`, { signal: controller.signal })
+      fetch(`${endpoint}?${query}`, { cache: "no-store", signal: controller.signal })
         .then(readResponse)
-        .then((data) => { if (!controller.signal.aborted) setState({ error: "", items: data.items, loading: false }); })
+        .then((data) => { if (!controller.signal.aborted) setState({ key, error: "", items: data.items, loading: false }); })
         .catch((error) => {
           if (!controller.signal.aborted) {
-            setState({ error: error.message, items: [], loading: false });
+            setState({ key, error: error.message, items: [], loading: false });
           }
         });
     }, 220);
@@ -29,7 +29,7 @@ export default function useResourceSearch(endpoint, search, extraParams = "", en
       clearTimeout(timer);
       controller.abort();
     };
-  }, [endpoint, extraParams, search, enabled]);
+  }, [endpoint, extraParams, search, enabled, key]);
 
-  return state;
+  return enabled && state?.key === key ? state : { error: "", items: [], loading: Boolean(enabled) };
 }
