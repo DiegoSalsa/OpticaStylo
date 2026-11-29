@@ -1,23 +1,40 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import ScrollableTable from "@/components/internal/scrollable-table";
 import Pagination from "@/components/internal/pagination";
 import usePaginatedResource from "@/components/internal/use-paginated-resource";
 
 const transferStatuses = {
-  DISPATCHED: "En tránsito",
+  DISPATCHED: "En tránsito · pendiente de recepción",
   RECEIVED: "Recibida",
   CANCELLED: "Devuelta al origen",
 };
 
-export function InventoryTransfers({ branchId, busy, canWrite, onUpdate, revision }) {
+export function InventoryTransfers({ branchId, busy, canWrite, mutate, revision }) {
+  const [feedback, setFeedback] = useState(null);
   const list = usePaginatedResource("/api/inventory/transfers", {
     initialFilters: { branchId }, reloadKey: revision,
   });
+  async function update(transfer, incoming) {
+    const action = incoming ? "RECEIVE" : "CANCEL";
+    const operation = incoming ? "Confirmar la recepción física" : "Cancelar y devolver al origen";
+    if (!window.confirm(operation + " de " + transfer.quantity + " unidades de " + transfer.products.name +
+      " (" + transfer.source.name + " → " + transfer.destination.name + ")?")) return;
+    setFeedback(null);
+    const result = await mutate("/api/inventory/transfers", { id: transfer.id, action });
+    if (result?.error) {
+      setFeedback({ error: true, text: result.error.message });
+      if (!result.uncertain) list.reload();
+    } else if (result) {
+      setFeedback({ text: incoming ? "Recepción física confirmada." : "Transferencia cancelada. Unidades devueltas al origen." });
+    }
+  }
+
   return (
     <section aria-labelledby="inventory-transfers" className="app-card inventory-panel">
       <h2 id="inventory-transfers">Transferencias</h2>
+      {feedback && <p className={feedback.error ? "inline-error" : "inline-success"} role={feedback.error ? "alert" : "status"}>{feedback.text}</p>}
       <label className="field">
         <span>Estado del traspaso</span>
         <select onChange={(event) => list.setFilters({ status: event.target.value })} value={list.filters.status ?? ""}>
@@ -32,7 +49,7 @@ export function InventoryTransfers({ branchId, busy, canWrite, onUpdate, revisio
           <article className="inventory-transfer" key={transfer.id}>
             <p>{transfer.products.name} · {transfer.quantity} unidades · {transfer.source.name} → {transfer.destination.name} · {transferStatuses[transfer.status]}</p>
             {canWrite && transfer.status === "DISPATCHED" && (
-              <button className="app-button" disabled={busy} onClick={() => onUpdate(transfer.id, incoming ? "RECEIVE" : "CANCEL")} type="button">
+              <button className="app-button" disabled={busy} onClick={() => update(transfer, incoming)} type="button">
                 {incoming ? "Confirmar recepción física" : "Cancelar y devolver al origen"}
               </button>
             )}
@@ -84,9 +101,11 @@ function HistoryRows({ branchId, productId, kinds }) {
   );
 }
 
-export function InventoryHistory({ branchId, kinds, revision }) {
+export function InventoryHistory({ branchId, kinds, revision, initialProduct }) {
+  const heading = useRef(null);
   const [query, setQuery] = useState("");
-  const [product, setProduct] = useState(null);
+  const [product, setProduct] = useState(initialProduct ?? null);
+  useEffect(() => { if (initialProduct) heading.current?.focus(); }, [initialProduct]);
   const products = usePaginatedResource("/api/inventory/movement-products", {
     initialFilters: { branchId }, reloadKey: revision,
   });
@@ -105,7 +124,7 @@ export function InventoryHistory({ branchId, kinds, revision }) {
 
   return (
     <section aria-labelledby="inventory-history" className="app-card inventory-panel">
-      <h2 id="inventory-history">Historial de movimientos</h2>
+      <h2 id="inventory-history" ref={heading} tabIndex={-1}>Historial de movimientos</h2>
       <form className="inventory-history-search" onSubmit={search}>
         <label className="field">
           <span>Buscar producto en el historial</span>

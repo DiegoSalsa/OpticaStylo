@@ -1,120 +1,154 @@
 "use client";
 
+import { useState } from "react";
 import Pagination from "@/components/internal/pagination";
 import usePaginatedResource from "@/components/internal/use-paginated-resource";
-
-import { useCallback, useEffect, useRef, useState } from "react";
-import { readResponse, useInternalActor } from "@/components/internal/internal-shell";
-import { InventoryHistory, InventoryTransfers } from "./inventory-lists";
+import { useInternalActor } from "@/components/internal/internal-shell";
 import InventoryStockTable from "./inventory-stock-table";
+import InventoryMovement from "./inventory-movement";
+import InventoryTransferForm from "./inventory-transfer-form";
+import InventoryCounting from "./inventory-counting";
+import { InventoryHistory, InventoryTransfers } from "./inventory-lists";
+import { useInventoryMutation, useInventoryRead, useInventorySearch } from "./inventory-requests";
+import { countQuantity, movementNames } from "./inventory-movement-model";
 import "../management.css";
 import "./inventory.css";
 
-const kinds = { COUNT: "Conteo inicial", ENTRY: "Ingreso", EXIT: "Salida", ADJUST: "Ajuste", RESERVE: "Reserva", RELEASE: "Liberación", EXPIRE: "Vencimiento", SALE: "Venta", TRANSFER_OUT: "Despacho de traslado", TRANSFER_IN: "Recepción de traslado", TRANSFER_RETURN: "Devolución de traslado" };
-const empty = { kind: "ENTRY", quantity: "", reason: "", productId: "" };
-export default function InventoryPage() {
-  const actor = useInternalActor();
-  const [branches, setBranches] = useState([]), [branchId, setBranchId] = useState("");
-  const [transferBranches, setTransferBranches] = useState([]);
-  const [search, setSearch] = useState(""), [revision, setRevision] = useState(0);
-  const [error, setError] = useState(""), [notice, setNotice] = useState(""), [busy, setBusy] = useState(false);
-  const [form, setForm] = useState(empty), [destinationId, setDestinationId] = useState("");
-  const [csv, setCsv] = useState(""), [preview, setPreview] = useState(null), [importConfirmed, setImportConfirmed] = useState(false), [importReason, setImportReason] = useState("");
-  const [users, setUsers] = useState([]);
-  const [historyRevision, setHistoryRevision] = useState(0);
-  const pending = useRef(false), requestKeys = useRef(new Map());
-  const canWrite = actor?.permissions.includes("inventory.write"), canManage = actor?.permissions.includes("branches.access_all") && actor.permissions.includes("inventory.manage_all");
-  const activeBranchId = actor?.activeBranchId;
-  const stockParams = branchId === "ALL" ? "consolidated=true" : `branchId=${encodeURIComponent(branchId)}`;
-  const stock = usePaginatedResource(`/api/inventory?${stockParams}`, {
-    enabled: Boolean(branchId), reloadKey: revision,
+const stockStatuses = [
+  ["", "Todos los estados"], ["UNCOUNTED", "Sin conteo"], ["OUT_OF_STOCK", "Agotados"],
+  ["IN_STOCK", "Con stock disponible"], ["LOW_STOCK", "Stock bajo"],
+];
+const noDraft = {};
+
+function StockBrowser({ branchId, branches, revision, hidden, onManage }) {
+  const [query, setQuery] = useState("");
+  const [thresholdInput, setThresholdInput] = useState("5");
+  const consolidated = branchId === "ALL";
+  const list = usePaginatedResource("/api/inventory", {
+    enabled: Boolean(branchId && !hidden), reloadKey: revision,
+    initialFilters: consolidated ? { consolidated: true } : { branchId },
   });
-  const loadBranches = useCallback(async () => {
-    const rows = await readResponse(await fetch("/api/inventory/branches", { cache: "no-store" }));
-    setBranches(rows); setBranchId((value) => value || rows.find((row) => row.id === activeBranchId)?.id || rows[0]?.id || "");
-  }, [activeBranchId]);
-  useEffect(() => {
-    if (!actor?.permissions.includes("inventory.read")) return;
-    let active = true;
-    fetch("/api/inventory/branches", { cache: "no-store" }).then(readResponse).then((rows) => { if (active) { setBranches(rows); setBranchId((value) => value || rows.find((row) => row.id === activeBranchId)?.id || rows[0]?.id || ""); } }).catch((failure) => { if (active) setError(failure.message); });
-    fetch("/api/inventory/branches?destinations=true", { cache: "no-store" }).then(readResponse).then((rows) => { if (active) setTransferBranches(rows); }).catch((failure) => { if (active) setError(failure.message); });
-    if (canManage) fetch("/api/users?pageSize=100", { cache: "no-store" }).then(readResponse).then((result) => { if (active) setUsers(result.items); }).catch((failure) => { if (active) setError(failure.message); });
-    return () => { active = false; };
-  }, [actor, activeBranchId, canManage]);
-  async function mutate(path, body, message) {
-    if (pending.current) return null;
-    pending.current = true; setBusy(true); setError(""); setNotice("");
-    const identity = `${path}:${JSON.stringify(body)}`;
-    if (!requestKeys.current.has(identity)) requestKeys.current.set(identity, crypto.randomUUID());
-    try {
-      const result = await readResponse(await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Idempotency-Key": requestKeys.current.get(identity) }, body: JSON.stringify(body) }));
-      if (result.completed !== false) requestKeys.current.delete(identity);
-      setNotice(message);
-      setRevision((value) => value + 1);
-      if (path === "/api/inventory" || path === "/api/inventory/transfers" || body.action === "APPLY") {
-        setHistoryRevision((value) => value + 1);
-      }
-      return result;
-    } catch (failure) { setError(failure.message); return null; }
-    finally { pending.current = false; setBusy(false); }
-  }
-  function selectBranch(value) { setBranchId(value); stock.setPage(1); setForm(empty); setPreview(null); setError(""); setNotice(""); }
-  const selected = stock.items.find((item) => item.id === form.productId);
-  if (actor && !actor.permissions.includes("inventory.read")) return <section className="app-card"><h1>Inventario</h1><p>No tiene permiso para consultar inventario.</p></section>;
-  return <>
-    <header className="app-heading"><div><p className="eyebrow">Operación</p><h1>Inventario por sucursal</h1><p>Existencias físicas, reservas y movimientos. Sin conteo inicial no equivale a cero.</p></div></header>
-    {error && <p className="inline-error" role="alert">{error}</p>}{notice && <p className="inline-success" role="status">{notice}</p>}
+  const thresholdValue = countQuantity(thresholdInput);
+  const threshold = thresholdValue || 5;
+  const searching = useInventorySearch(query, list.filters.search, list.setFilters);
+
+  return <div hidden={hidden}>
     <section aria-label="Filtros de existencias" className="app-card inventory-toolbar">
-      <label className="field">
-        <span>Sucursal</span>
-        <select value={branchId} onChange={(event) => selectBranch(event.target.value)}>
-          <option value="">Selecciona una sucursal</option>
-          {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
-          {canManage && <option value="ALL">Consolidado de sucursales</option>}
-        </select>
-      </label>
-      <form onSubmit={(event) => {
-        event.preventDefault();
-        stock.setFilters({ search: search.trim() });
-        setForm(empty);
-      }}>
-        <label className="field">
-          <span>Buscar producto</span>
-          <input value={search} maxLength={100} onChange={(event) => setSearch(event.target.value)} />
+      <form onSubmit={(event) => { event.preventDefault(); list.setFilters({ search: query.trim() }); }}>
+        <label className="field"><span>Buscar producto</span>
+          <input type="search" value={query} maxLength={100} onChange={(event) => setQuery(event.target.value)} />
         </label>
         <button className="app-button" type="submit">Buscar</button>
       </form>
-      <button className="app-button app-button--soft inventory-refresh" disabled={!branchId} onClick={() => {
-        setRevision((value) => value + 1);
-        setHistoryRevision((value) => value + 1);
-      }} type="button">Actualizar existencias</button>
+      {!consolidated && <><label className="field"><span>Estado de existencias</span>
+        <select value={list.filters.status ?? ""} onChange={(event) => list.setFilters({ status: event.target.value })}>
+          {stockStatuses.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </label>
+      <label className="field"><span>Umbral de stock bajo</span>
+        <input type="number" inputMode="numeric" min={1} max={1_000_000} step={1} value={thresholdInput}
+          onChange={(event) => {
+            const value = event.target.value;
+            setThresholdInput(value);
+            const quantity = countQuantity(value);
+            if (quantity) list.setFilters({ lowStockThreshold: quantity });
+          }}
+          onBlur={() => { if (!thresholdValue) setThresholdInput(String(list.filters.lowStockThreshold ?? 5)); }} />
+      </label></>}
     </section>
-    {!branches.length && <p>No hay sucursales asignadas a este usuario.</p>}
-    {branchId && (
-      <section className="app-card inventory-table inventory-stock" aria-label="Existencias">
-        {stock.status === "ready" && (
-          <InventoryStockTable
-            branches={branches}
-            canWrite={canWrite}
-            consolidated={branchId === "ALL"}
-            items={stock.items}
-            onMovement={(item) => setForm({ ...empty, productId: item.id, kind: item.version === null ? "COUNT" : "ENTRY", expectedVersion: item.version })}
-          />
-        )}
-        <Pagination {...stock} label="existencias" setPage={(page) => { setForm(empty); stock.setPage(page); }} />
-      </section>
-    )}
-    {selected && branchId !== "ALL" && canWrite && <section className="app-card inventory-panel"><h2>Movimiento: {selected.name}</h2><form className="management-fields" onSubmit={async (event) => { event.preventDefault(); const result = await mutate("/api/inventory", { ...form, branchId, quantity: Number(form.quantity), expectedVersion: form.expectedVersion ?? null }, "Movimiento registrado y auditado."); if (result) setForm(empty); }}><label className="field"><span>Operación</span><select value={form.kind} onChange={(event) => setForm({ ...form, kind: event.target.value })}>{["COUNT","ENTRY","EXIT","ADJUST"].filter((kind) => selected.version === null ? kind === "COUNT" : kind !== "COUNT").map((kind) => <option key={kind} value={kind}>{kinds[kind]}</option>)}</select></label><label className="field"><span>{["COUNT","ADJUST"].includes(form.kind) ? "Cantidad física resultante" : "Cantidad del movimiento"}</span><input type="number" min={["COUNT","ADJUST"].includes(form.kind) ? 0 : 1} max={1000000} step={1} required value={form.quantity} onChange={(event) => setForm({ ...form, quantity: event.target.value })} /></label><label className="field field-wide"><span>Motivo u origen</span><input required maxLength={500} value={form.reason} onChange={(event) => setForm({ ...form, reason: event.target.value })} /></label><button className="app-button app-button--primary" disabled={busy} type="submit">Confirmar movimiento</button></form>
-      {selected.version !== null && <details><summary>Transferir este producto</summary><form className="management-fields" onSubmit={async (event) => { event.preventDefault(); await mutate("/api/inventory/transfers", { branchId, destinationId, productId: selected.id, quantity: Number(form.quantity), reason: form.reason }, "Transferencia despachada; el destino debe confirmar la recepción física."); }}><label className="field"><span>Destino</span><select required value={destinationId} onChange={(event) => setDestinationId(event.target.value)}><option value="">Selecciona destino</option>{transferBranches.filter((branch) => branch.id !== branchId).map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label><p>Usa la cantidad y el motivo del formulario superior. El destino debe tener conteo inicial.</p><button className="app-button" disabled={busy || !form.quantity || !form.reason} type="submit">Despachar transferencia</button></form></details>}
-    </section>}
-    {branchId && branchId !== "ALL" && <InventoryTransfers
-      key={"transfers:" + branchId} branchId={branchId} busy={busy} canWrite={canWrite} revision={revision}
-      onUpdate={(id, action) => mutate("/api/inventory/transfers", { id, action }, "Transferencia actualizada.")}
-    />}
-    {branchId && branchId !== "ALL" && canWrite && <section className="app-card inventory-panel inventory-import"><h2>Cargar o reconciliar un inventario</h2><p>CSV o TSV con columnas <code>sku,cantidad</code>. No crea productos ni reemplaza cantidades sin revisión.</p><label className="field"><span>Archivo CSV de inventario</span><input type="file" accept=".csv,.tsv,text/csv,text/tab-separated-values" disabled={busy} onChange={async (event) => { const file = event.target.files?.[0]; if (!file) return; if (file.size > 200000) { setError("El archivo supera 200.000 bytes."); return; } setCsv(await file.text()); setPreview(null); setImportConfirmed(false); }} /></label><label className="field"><span>Contenido del inventario</span><textarea rows={5} value={csv} maxLength={200000} onChange={(event) => { setCsv(event.target.value); setPreview(null); setImportConfirmed(false); }} /></label><button className="app-button" disabled={busy || !csv} onClick={async () => { const result = await mutate("/api/inventory/import", { branchId, csv }, "Previsualización preparada; todavía no se modificaron existencias."); if (result) { setPreview(result); setImportConfirmed(false); } }} type="button">Previsualizar inventario</button>
-      {preview && <><ul>{preview.rows.map((row) => <li key={row.row}>Fila {row.row}: {row.sku} · {row.name ?? "Sin coincidencia"} · {row.current.onHand ?? "sin conteo"} → {row.quantity ?? "inválida"}{row.error ? ` · ${row.error}` : ""}</li>)}</ul><label className="field"><span>Origen del conteo / motivo de conciliación</span><input value={importReason} maxLength={500} onChange={(event) => setImportReason(event.target.value)} /></label><label><input type="checkbox" checked={importConfirmed} onChange={(event) => setImportConfirmed(event.target.checked)} />He revisado las coincidencias y confirmo registrar estas cantidades físicas.</label><button className="app-button" disabled={busy || !importConfirmed || !importReason || preview.rows.some((row) => row.error)} onClick={async () => { const result = await mutate("/api/inventory/import", { action: "APPLY", branchId, rows: preview.rows, reason: importReason, confirm: importConfirmed }, "Carga procesada."); if (result) { if (!result.completed) setError(result.results.filter((r) => !r.success).map((r) => r.error).join(" · ")); else { setPreview(null); setCsv(""); } } }} type="button">Confirmar carga de inventario</button></>}
-    </section>}
-    {branchId && branchId !== "ALL" && <InventoryHistory key={"history:" + branchId} branchId={branchId} kinds={kinds} revision={historyRevision} />}
-    {canManage && <section className="app-card inventory-panel"><details><summary>Configurar sucursales y permisos</summary><h2>Datos de la sucursal</h2><form className="management-fields" onSubmit={async (event) => { event.preventDefault(); const values = Object.fromEntries(new FormData(event.currentTarget)); const result = await mutate("/api/inventory/branches", { ...values, pickupEnabled: values.pickupEnabled === "on" }, "Sucursal guardada."); if (result) await loadBranches(); }}><label className="field"><span>Sucursal a configurar</span><select name="id" defaultValue=""><option value="">Crear otra sucursal confirmada</option>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>{[["code","Código (para nuevas sucursales)"],["name","Nombre confirmado"],["address","Dirección"],["informationSource","Fuente de confirmación"]].map(([name,label]) => <label className="field" key={name}><span>{label}</span><input name={name} required={["name","informationSource"].includes(name)} maxLength={name === "code" ? 80 : name === "name" ? 200 : 500} /></label>)}<label><input type="checkbox" name="pickupEnabled" />Habilitada para retiro de pedidos</label><button className="app-button" disabled={busy} type="submit">Guardar sucursal</button></form><h2>Asignar empleado a una sucursal</h2><form className="management-fields" onSubmit={async (event) => { event.preventDefault(); const values = Object.fromEntries(new FormData(event.currentTarget)); await mutate("/api/inventory/branches", { ...values, action: "ASSIGN", remove: values.remove === "on" }, "Asignación actualizada."); }}><label className="field"><span>Empleado</span><select required name="userId"><option value="">Selecciona un empleado</option>{users.map((user) => <option key={user.id} value={user.id}>{user.email}</option>)}</select></label><label className="field"><span>Sucursal del empleado</span><select required name="branchId">{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label><label><input type="checkbox" name="remove" />Retirar esta asignación</label><button className="app-button" disabled={busy} type="submit">Guardar asignación</button></form></details></section>}
+    <section className="app-card inventory-table inventory-stock" aria-label="Existencias">
+      {!searching && list.status === "ready" && <InventoryStockTable branches={branches} consolidated={consolidated}
+        items={list.items} lowStockThreshold={list.filters.lowStockThreshold ?? threshold} onManage={onManage} />}
+      <Pagination {...list} status={searching ? "loading" : list.status} label="existencias" />
+    </section>
+  </div>;
+}
+
+function BranchAdministration({ branches, busy, mutate, onSaved }) {
+  const [feedback, setFeedback] = useState(null);
+  const { data, error } = useInventoryRead("/api/users?pageSize=100", 0);
+  const users = data?.items ?? [];
+  async function save(body, message) {
+    const result = await mutate("/api/inventory/branches", body);
+    if (!result) return;
+    setFeedback(result.error ? { error: result.error.message } : { notice: message });
+    if (!result.error) onSaved();
+  }
+  return <section className="app-card inventory-panel"><details><summary>Configurar sucursales y permisos</summary>{error && <p role="alert">{error}</p>}{feedback?.error && <p role="alert">{feedback.error}</p>}{feedback?.notice && <p role="status">{feedback.notice}</p>}<h2>Datos de la sucursal</h2><form className="management-fields" onSubmit={async (event) => { event.preventDefault(); const values = Object.fromEntries(new FormData(event.currentTarget)); await save({ ...values, pickupEnabled: values.pickupEnabled === "on" }, "Sucursal guardada."); }}><label className="field"><span>Sucursal a configurar</span><select name="id" defaultValue=""><option value="">Crear otra sucursal confirmada</option>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>{[["code","Código (para nuevas sucursales)"],["name","Nombre confirmado"],["address","Dirección"],["informationSource","Fuente de confirmación"]].map(([name,label]) => <label className="field" key={name}><span>{label}</span><input name={name} required={["name","informationSource"].includes(name)} maxLength={name === "code" ? 80 : name === "name" ? 200 : 500} /></label>)}<label><input type="checkbox" name="pickupEnabled" />Habilitada para retiro de pedidos</label><button className="app-button" disabled={busy} type="submit">Guardar sucursal</button></form><h2>Asignar empleado a una sucursal</h2><form className="management-fields" onSubmit={async (event) => { event.preventDefault(); const values = Object.fromEntries(new FormData(event.currentTarget)); await save({ ...values, action: "ASSIGN", remove: values.remove === "on" }, "Asignación actualizada."); }}><label className="field"><span>Empleado</span><select required name="userId"><option value="">Selecciona un empleado</option>{users.map((user) => <option key={user.id} value={user.id}>{user.email}</option>)}</select></label><label className="field"><span>Sucursal del empleado</span><select required name="branchId">{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label><label><input type="checkbox" name="remove" />Retirar esta asignación</label><button className="app-button" disabled={busy} type="submit">Guardar asignación</button></form></details></section>;
+}
+
+export default function InventoryPage() {
+  const actor = useInternalActor();
+  const canRead = Boolean(actor?.permissions.includes("inventory.read"));
+  const canWrite = Boolean(actor?.permissions.includes("inventory.write"));
+  const canManage = Boolean(actor?.permissions.includes("branches.access_all") && actor.permissions.includes("inventory.manage_all"));
+  const [branchChoice, setBranchChoice] = useState("");
+  const [mode, setMode] = useState("stock");
+  const [revision, setRevision] = useState(0);
+  const [branchRevision, setBranchRevision] = useState(0);
+  const [managed, setManaged] = useState(null);
+  const [movementDrafts, setMovementDrafts] = useState({});
+  const [history, setHistory] = useState(null);
+
+  const branchRead = useInventoryRead(canRead ? "/api/inventory/branches" : null, branchRevision);
+  const destinations = useInventoryRead(canRead && canWrite ? "/api/inventory/branches?destinations=true" : null, branchRevision);
+  const branches = branchRead.data ?? [];
+  const branch = branches.find((item) => item.id === branchChoice)
+    ?? branches.find((item) => item.id === actor?.activeBranchId) ?? branches[0];
+  const branchId = branchChoice === "ALL" && canManage ? "ALL" : branch?.id ?? "";
+  const showCount = mode === "count" && canWrite && branchId !== "ALL" && Boolean(branchId);
+  const selected = managed?.branchId === branchId ? managed.product : null;
+  const movementKey = selected ? branchId + ":" + selected.id : null;
+  const selectedHistory = history?.branchId === branchId ? history : null;
+  const { busy, mutate } = useInventoryMutation(() => setRevision((value) => value + 1));
+
+  function updateMovement(changes) {
+    setMovementDrafts((previous) => ({
+      ...previous, [movementKey]: { ...previous[movementKey], ...changes },
+    }));
+  }
+
+  if (actor && !canRead) return <section className="app-card"><h1>Inventario</h1><p>No tiene permiso para consultar inventario.</p></section>;
+  return <>
+    <header className="app-heading"><div><p className="eyebrow">Operación</p><h1>Inventario por sucursal</h1><p>Existencias físicas, reservas y movimientos.</p></div></header>
+    <section aria-label="Sucursal del inventario" className="app-card inventory-toolbar">
+      <label className="field"><span>Sucursal</span>
+        <select disabled={busy || branchRead.loading} value={branchId} onChange={(event) => setBranchChoice(event.target.value)}>
+          <option value="" disabled>Selecciona una sucursal</option>
+          {branches.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          {canManage && <option value="ALL">Consolidado de sucursales</option>}
+        </select>
+      </label>
+      <div role="group" aria-label="Modo de inventario">
+        <button className="app-button" type="button" disabled={busy} aria-pressed={!showCount} onClick={() => setMode("stock")}>Existencias</button>
+        {canWrite && branchId && branchId !== "ALL" && <button className="app-button app-button--soft" type="button" disabled={busy}
+          aria-pressed={showCount} onClick={() => setMode("count")}>Conteo físico</button>}
+      </div>
+      <button className="app-button app-button--soft inventory-refresh" disabled={!branchId || busy} type="button"
+        onClick={() => setRevision((value) => value + 1)}>Actualizar existencias</button>
+    </section>
+    {branchRead.error && <p role="alert">{branchRead.error} <button type="button" onClick={() => setBranchRevision((value) => value + 1)}>Reintentar sucursales</button></p>}
+    {branchRead.data && branches.length === 0 && <p>No hay sucursales asignadas a este usuario.</p>}
+    {selected && !showCount && <InventoryMovement key={movementKey} branchId={branchId} branchName={branch?.name}
+      product={selected} draft={movementDrafts[movementKey] ?? noDraft} update={updateMovement}
+      close={() => setManaged(null)} openHistory={(product) => setHistory({ branchId, product, key: (history?.key ?? 0) + 1 })}
+      canWrite={canWrite} busy={busy} mutate={mutate} revision={revision} />}
+    {branchId && <StockBrowser key={branchId} branchId={branchId} branches={branches} revision={revision}
+      hidden={showCount} onManage={(product) => setManaged({ branchId, product })} />}
+    {canWrite && <>
+      <div hidden={showCount}>
+        {destinations.error && <p role="alert">{destinations.error} <button type="button" onClick={() => setBranchRevision((value) => value + 1)}>Reintentar destinos</button></p>}
+        <InventoryTransferForm branchId={branch?.id ?? ""} branches={branches} destinations={destinations.data ?? []}
+          busy={busy} mutate={mutate} revision={revision} />
+      </div>
+      <InventoryCounting showCount={showCount} branch={branchId !== "ALL" ? branch : null} busy={busy} mutate={mutate} revision={revision} />
+    </>}
+    {!showCount && branchId && branchId !== "ALL" && <>
+      <InventoryTransfers key={"transfers:" + branchId} branchId={branchId} busy={busy} canWrite={canWrite} revision={revision} mutate={mutate} />
+      <InventoryHistory key={branchId + ":" + (selectedHistory?.key ?? 0)} branchId={branchId} kinds={movementNames}
+        revision={revision} initialProduct={selectedHistory?.product} />
+    </>}
+    {canManage && !showCount && <BranchAdministration branches={branches} busy={busy} mutate={mutate}
+      onSaved={() => setBranchRevision((value) => value + 1)} />}
   </>;
 }

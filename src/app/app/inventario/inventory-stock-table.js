@@ -1,10 +1,11 @@
 import ScrollableTable from "@/components/internal/scrollable-table";
 
-function stockStatus(item) {
+function stockStatus(item, lowStockThreshold) {
   if (item.mode === "ON_DEMAND") return ["Bajo pedido", "order"];
   if (item.mode === "UNCONFIGURED") return ["Configurar en catálogo", "pending"];
   if (item.onHand === null) return ["Sin conteo", "pending"];
   if (item.available === 0) return ["Agotado", "empty"];
+  if (item.available <= lowStockThreshold) return ["Stock bajo", "pending"];
   return ["Disponible", "available"];
 }
 
@@ -28,8 +29,8 @@ function BranchStock({ item, branches }) {
   );
 }
 
-export default function InventoryStockTable({ branches, canWrite, consolidated, items, onMovement }) {
-  const showAction = !consolidated && canWrite;
+export default function InventoryStockTable({ branches, consolidated, items, lowStockThreshold, onManage }) {
+  const showAction = !consolidated;
   return (
     <>
       <h2 id="inventory-stock-title">Existencias por producto</h2>
@@ -52,7 +53,7 @@ export default function InventoryStockTable({ branches, canWrite, consolidated, 
             </thead>
             <tbody>
               {items.map((item) => {
-                const [label, tone] = stockStatus(item);
+                const [label, tone] = stockStatus(item, lowStockThreshold);
                 const tracked = item.mode === "TRACKED";
                 return (
                   <tr key={item.id}>
@@ -64,13 +65,11 @@ export default function InventoryStockTable({ branches, canWrite, consolidated, 
                         <td>{tracked ? item.available ?? "—" : "—"}</td>
                         <td><span className="inventory-status" data-tone={tone}>{label}</span></td>
                         {showAction && <td>
-                          {tracked && (
-                            <button aria-label={`Registrar movimiento de ${item.sku}`}
-                              className="app-button app-button--soft inventory-movement"
-                              onClick={() => onMovement(item)} type="button">
-                              Registrar movimiento
-                            </button>
-                          )}
+                          <button aria-label={`Gestionar ${item.sku}`}
+                            className="app-button app-button--soft inventory-movement"
+                            onClick={() => onManage(item)} type="button">
+                            Gestionar
+                          </button>
                         </td>}
                       </>
                     )}
