@@ -3,10 +3,11 @@ import { prisma } from "../db/prisma.js";
 import { retryTransaction } from "../db/retry-transaction.js";
 import { requireGlobalBranchAccess } from "../auth/branch-access.js";
 import { requirePermissions } from "../auth/require-permission.js";
-import { inventoryId, inventoryQuantity, inventoryText, validateInventoryMovement, validateInventoryTransfer } from "../validations/inventory-validation.js";
-import { normalizeInventorySku, parseInventoryCsv } from "../utils/inventory-import.js";
+import { AppError } from "../utils/app-error.js";
+import { inventoryId, inventoryQuantity, inventoryText, inventoryVersion, validateInventoryMovement, validateInventoryTransfer } from "../validations/inventory-validation.js";
+import { INVENTORY_IMPORT_LIMIT, normalizeInventorySku, parseInventoryCsv } from "../utils/inventory-import.js";
 import { INTERNAL_PAGE_SIZE } from "../utils/pagination.js";
-import { assertBranch, expireInventoryReservations, inventoryBranchAccess, inventoryError, inventoryOverview, listInventoryBranches, mapBranch, mapStock, mutateInventory, reserveSaleInventory, transferInventory } from "../repositories/inventory-repository.js";
+import { assertBranch, expireInventoryReservations, inventoryBranchAccess, inventoryError, inventoryOverview, inventoryTransferAvailability, listInventoryBranches, mapBranch, mapStock, mutateInventory, reserveSaleInventory, transferInventory } from "../repositories/inventory-repository.js";
 
 export async function getInventoryBranches(actor, destinations = false) {
   requirePermissions(actor, [destinations ? "inventory.write" : "inventory.read"]);
@@ -25,8 +26,14 @@ export async function getInventory(query, actor) {
   const pagination = inventoryPage(query, 30);
   const search = (query.get("search") ?? "").trim();
   if (search.length > 100) inventoryError("INVALID_INVENTORY_DATA", "La búsqueda supera 100 caracteres.", 400);
+  const productId = query.has("productId") ? inventoryId(query.get("productId")) : null;
+  const status = query.get("status");
+  if (status && (!branchId || !["TRACKED", "UNCOUNTED", "OUT_OF_STOCK", "IN_STOCK", "LOW_STOCK"].includes(status))) {
+    inventoryError("INVALID_INVENTORY_DATA", "El filtro de existencias requiere una sucursal y un estado válido.", 400);
+  }
+  const lowStockThreshold = query.has("lowStockThreshold") ? inventoryQuantity(Number(query.get("lowStockThreshold"))) : 5;
   await expireInventoryReservations();
-  return inventoryOverview(branchId, search, pagination);
+  return inventoryOverview(branchId, search, { ...pagination, productId, status, lowStockThreshold });
 }
 function inventoryPage(query, defaultSize = INTERNAL_PAGE_SIZE) {
   const page = Number(query.get("page") ?? 1);
@@ -115,6 +122,14 @@ export async function postInventoryTransfer(input, actor, requestKey) {
   return transferInventory(validateInventoryTransfer(input), actor, requestKey);
 }
 export async function getInventoryTransfers(query, actor) {
+  if (query.has("destinationId")) {
+    requirePermissions(actor, ["inventory.write"]);
+    const branchId = inventoryId(query.get("branchId"));
+    const destinationId = inventoryId(query.get("destinationId"));
+    const productId = inventoryId(query.get("productId"));
+    if (branchId === destinationId) inventoryError("INVALID_INVENTORY_DATA", "El origen y destino deben ser diferentes.", 400);
+    return inventoryTransferAvailability(branchId, destinationId, productId, actor);
+  }
   requirePermissions(actor, ["inventory.read"]);
   const branchId = inventoryId(query.get("branchId"));
   await inventoryBranchAccess(actor, branchId);
@@ -199,35 +214,102 @@ export async function renewInventoryReservation(saleId, actor) {
   await retryTransaction(prisma, (client) => reserveSaleInventory(client, id, actor.userId));
   return { reserved: true };
 }
+function importCounts(input) {
+  if (!Array.isArray(input.counts) || !input.counts.length || input.counts.length > INVENTORY_IMPORT_LIMIT) {
+    inventoryError("INVALID_INVENTORY_IMPORT", "El conteo debe incluir entre 1 y 500 productos.", 400);
+  }
+  const entries = input.counts.map((entry, index) => ({
+    row: index + 1,
+    productId: inventoryId(entry?.productId),
+    quantity: entry?.quantity,
+    ...(Object.hasOwn(entry, "expectedVersion") ? { expectedVersion: inventoryVersion(entry.expectedVersion) } : {}),
+  }));
+  if (new Set(entries.map(({ productId }) => productId)).size !== entries.length) {
+    inventoryError("INVALID_INVENTORY_IMPORT", "No puede repetir productos en un conteo.", 400);
+  }
+  return entries;
+}
+
+function reviewImportRow(entry, matches, duplicate) {
+  const product = matches.length === 1 ? matches[0] : null;
+  const current = mapStock(product?.inventory_stocks[0]);
+  const validQuantity = Number.isSafeInteger(entry.quantity) && entry.quantity >= 0 && entry.quantity <= 1_000_000;
+  let error = null;
+  let errorCode = null;
+  if (duplicate) error = "SKU repetido en el archivo";
+  else if (!validQuantity) error = "Cantidad no válida";
+  else if (matches.length > 1) error = "SKU ambiguo. Requiere conciliación.";
+  else if (!product) error = "Sin coincidencia. Revise el producto en el catálogo.";
+  else if (product.inventory_mode !== "TRACKED") error = "Producto sin control físico configurado";
+  else if (Object.hasOwn(entry, "expectedVersion") && entry.expectedVersion !== current.version) {
+    errorCode = "STOCK_VERSION_CHANGED";
+    error = "Las existencias cambiaron desde que registró el conteo. Revise y reconfirme esta fila.";
+  } else if (entry.quantity < current.reserved) {
+    errorCode = "INSUFFICIENT_STOCK";
+    error = "La cantidad física es menor que las unidades reservadas.";
+  }
+  return {
+    row: entry.row, sku: product?.sku ?? entry.sku ?? "", quantity: validQuantity ? entry.quantity : null,
+    productId: product?.id ?? entry.productId ?? null, name: product?.name ?? null, current, error, errorCode,
+  };
+}
+
 export async function previewInventoryImport(input, actor) {
   requirePermissions(actor, ["inventory.write"]);
-  const branchId = inventoryId(input.branchId); await inventoryBranchAccess(actor, branchId);
+  const branchId = inventoryId(input.branchId);
+  await inventoryBranchAccess(actor, branchId);
+  await assertBranch(prisma, branchId);
+  const byId = Object.hasOwn(input, "counts");
   let entries;
-  try { entries = parseInventoryCsv(input.csv); } catch (error) { inventoryError("INVALID_INVENTORY_IMPORT", error.message, 400); }
-  const products = await prisma.products.findMany({ select: { id: true, sku: true, name: true, inventory_mode: true, inventory_stocks: { where: { branch_id: branchId } } } });
-  const seen = new Set();
+  if (byId) entries = importCounts(input);
+  else {
+    try { entries = parseInventoryCsv(input.csv); }
+    catch (error) { inventoryError("INVALID_INVENTORY_IMPORT", error.message, 400); }
+  }
+  const products = await prisma.products.findMany({
+    ...(byId ? { where: { id: { in: entries.map(({ productId }) => productId) } } } : {}),
+    select: { id: true, sku: true, name: true, inventory_mode: true, inventory_stocks: { where: { branch_id: branchId } } },
+  });
+  const matches = new Map();
+  const counts = new Map();
+  const keyFor = (entry) => byId ? entry.productId : normalizeInventorySku(entry.sku);
+  for (const product of products) {
+    const key = byId ? product.id : normalizeInventorySku(product.sku);
+    if (!matches.has(key)) matches.set(key, []);
+    matches.get(key).push(product);
+  }
+  for (const entry of entries) {
+    const key = keyFor(entry);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
   return { branchId, rows: entries.map((entry) => {
-    const normalized = normalizeInventorySku(entry.sku);
-    const matches = products.filter((p) => normalizeInventorySku(p.sku) === normalized);
-    const duplicate = seen.has(normalized); seen.add(normalized);
-    const product = matches.length === 1 ? matches[0] : null;
-    const stock = product?.inventory_stocks[0];
-    const error = duplicate ? "SKU repetido en el archivo" : !Number.isSafeInteger(entry.quantity) || entry.quantity < 0 || entry.quantity > 1_000_000 ? "Cantidad no válida" : matches.length > 1 ? "SKU ambiguo; requiere conciliación" : !product ? "SKU sin producto; registrar o conciliar el catálogo primero" : product.inventory_mode !== "TRACKED" ? "Producto sin control físico configurado" : null;
-    return { ...entry, productId: product?.id ?? null, name: product?.name ?? null, current: mapStock(stock), error };
+    const key = keyFor(entry);
+    return reviewImportRow(entry, matches.get(key) ?? [], counts.get(key) > 1);
   }) };
 }
+
 export async function applyInventoryImport(input, actor, requestKey) {
   requirePermissions(actor, ["inventory.write"]);
-  if (!requestKey || input.confirm !== true || !Array.isArray(input.rows) || !input.rows.length || input.rows.length > 500) inventoryError("IMPORT_CONFIRMATION_REQUIRED", "Revise las filas y confirme explícitamente la carga.", 400);
-  const branchId = inventoryId(input.branchId); await inventoryBranchAccess(actor, branchId);
-  const rows = input.rows.map((row) => ({ ...validateInventoryMovement({ ...row, branchId, kind: row.current?.version == null ? "COUNT" : "ADJUST", expectedVersion: row.current?.version, reason: inventoryText(input.reason, "El origen de la carga") }), quantity: inventoryQuantity(row.quantity, true) }));
+  if (!requestKey || input.confirm !== true || !Array.isArray(input.rows) || !input.rows.length || input.rows.length > INVENTORY_IMPORT_LIMIT) {
+    inventoryError("IMPORT_CONFIRMATION_REQUIRED", "Revise las filas y confirme explícitamente la carga.", 400);
+  }
+  const branchId = inventoryId(input.branchId);
+  await inventoryBranchAccess(actor, branchId);
+  const reason = inventoryText(input.reason, "El origen de la carga");
+  const rows = input.rows.map((row) => validateInventoryMovement({
+    ...row, branchId, kind: row?.current?.version == null ? "COUNT" : "ADJUST", expectedVersion: row?.current?.version, reason,
+  }));
   if (new Set(rows.map((r) => r.productId)).size !== rows.length) inventoryError("INVALID_INVENTORY_IMPORT", "No puede repetir productos en una carga.", 400);
-  // Un lote se previsualiza y se aplica por filas idempotentes: si hay un
-  // conflicto, se informa la fila y las ya registradas no se duplican al reintentar.
   const results = [];
   for (const row of rows) {
-    try { results.push({ productId: row.productId, success: true, stock: await mutateInventory(row, actor, createHash("sha256").update(`${requestKey}:${row.productId}`).digest("hex")) }); }
-    catch (error) { results.push({ productId: row.productId, success: false, error: error.message }); }
+    const key = createHash("sha256").update(requestKey + ":" + row.productId).digest("hex");
+    try {
+      results.push({ productId: row.productId, success: true, stock: await mutateInventory(row, actor, key) });
+    } catch (error) {
+      const known = error instanceof AppError && error.status < 500;
+      results.push({ productId: row.productId, success: false, code: known ? error.code : "RETRY_REQUIRED",
+        error: known ? error.message : "No se pudo confirmar el resultado. Reintente la misma carga antes de editarla." });
+    }
   }
   return { results, completed: results.every((r) => r.success), batchId: requestKey };
 }

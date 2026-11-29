@@ -1,3 +1,5 @@
+export const INVENTORY_IMPORT_LIMIT = 500;
+
 // Coincidencias por identidad SKU; nunca se fusionan marcas/modelos por similitud.
 export const normalizeInventorySku = (value) => String(value ?? "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 export function parseInventoryCsv(text) {
@@ -15,6 +17,6 @@ export function parseInventoryCsv(text) {
   if (quoted) throw new Error("El CSV contiene comillas sin cerrar.");
   const headers = rows.shift()?.map((value) => value.toLowerCase().replace(/^\uFEFF/, ""));
   const sku = headers?.indexOf("sku"), quantity = headers?.indexOf("cantidad");
-  if (sku < 0 || quantity < 0 || sku == null || quantity == null || rows.length < 1 || rows.length > 500) throw new Error("Se requiere CSV con columnas sku,cantidad y entre 1 y 500 filas.");
+  if (sku < 0 || quantity < 0 || sku == null || quantity == null || rows.length < 1 || rows.length > INVENTORY_IMPORT_LIMIT) throw new Error("Se requiere CSV con columnas sku,cantidad y entre 1 y 500 filas.");
   return rows.map((values, index) => ({ row: index + 2, sku: values[sku], quantity: /^\d+$/.test(values[quantity] ?? "") ? Number(values[quantity]) : null }));
 }

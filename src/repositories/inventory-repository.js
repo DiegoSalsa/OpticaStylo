@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "../db/prisma.js";
 import { retryTransaction } from "../db/retry-transaction.js";
 import { assertBranchAccess } from "../auth/branch-access.js";
@@ -61,7 +62,10 @@ export async function mutateInventory(input, actor, requestKey) {
     const previous = await lockStock(client, input.branchId, input.productId);
     if (input.kind === "COUNT" && previous) inventoryError("INITIAL_COUNT_EXISTS", "El inventario inicial ya existe. Utilice un ajuste con motivo.");
     if (input.kind !== "COUNT" && !previous) inventoryError("INITIAL_COUNT_REQUIRED", "Primero registre un conteo inicial; sin conteo no equivale a cero.");
-    if (["COUNT", "ADJUST"].includes(input.kind) && input.expectedVersion !== (previous?.version ?? null)) inventoryError("STOCK_VERSION_CHANGED", "Las existencias cambiaron. Actualice el conteo antes de confirmar.");
+    const verifyVersion = input.kind === "COUNT" || input.kind === "ADJUST" || input.expectedVersion != null;
+    if (verifyVersion && input.expectedVersion !== (previous?.version ?? null)) {
+      inventoryError("STOCK_VERSION_CHANGED", "Las existencias cambiaron. Revise los saldos actuales antes de confirmar.");
+    }
     const onHand = ["COUNT", "ADJUST"].includes(input.kind) ? input.quantity : previous.on_hand + (input.kind === "ENTRY" ? input.quantity : -input.quantity);
     return writeStock(client, previous, input.branchId, input.productId, onHand, previous?.reserved ?? 0, { ...input, actorId: actor.userId, requestKey });
   });
@@ -192,6 +196,9 @@ export async function transferInventory(input, actor, requestKey) {
     for (const id of [input.branchId, input.destinationId].sort()) stocks.set(id, await lockStock(client, id, input.productId));
     const source = stocks.get(input.branchId);
     if (!source || !stocks.get(input.destinationId)) inventoryError("INITIAL_COUNT_REQUIRED", "Ambas sucursales deben tener conteo inicial.");
+    if (input.expectedVersion != null && input.expectedVersion !== source.version) {
+      inventoryError("STOCK_VERSION_CHANGED", "Las existencias del origen cambiaron. Revise la disponibilidad antes de despachar.");
+    }
     if (source.on_hand - source.reserved < input.quantity) inventoryError("INSUFFICIENT_STOCK", "El origen no tiene unidades disponibles para transferir.");
     const transfer = await client.inventory_transfers.create({ data: { source_id: input.branchId, destination_id: input.destinationId, product_id: input.productId, quantity: input.quantity, reason: input.reason, created_by: actor.userId, request_key: requestKey } });
     await writeStock(client, source, input.branchId, input.productId, source.on_hand - input.quantity, source.reserved, { kind: "TRANSFER_OUT", actorId: actor.userId, transferId: transfer.id, reason: input.reason });
@@ -199,22 +206,55 @@ export async function transferInventory(input, actor, requestKey) {
   });
 }
 
-export async function inventoryOverview(branchId, search, { page: requestedPage, pageSize }) {
-  const where = search ? { OR: [
-    { name: { contains: search, mode: "insensitive" } },
-    { sku: { contains: search, mode: "insensitive" } },
-  ] } : {};
+export async function inventoryTransferAvailability(branchId, destinationId, productId, actor) {
+  return prisma.$transaction(async (client) => {
+    await inventoryBranchAccess(actor, branchId, client);
+    await assertBranch(client, branchId);
+    await assertBranch(client, destinationId);
+    const product = await client.products.findUnique({
+      where: { id: productId }, select: { id: true, sku: true, name: true, inventory_mode: true },
+    });
+    if (product?.inventory_mode !== "TRACKED") {
+      inventoryError("PRODUCT_NOT_TRACKED", "La transferencia requiere un producto con existencias físicas.");
+    }
+    const stocks = await client.inventory_stocks.findMany({
+      where: { product_id: productId, branch_id: { in: [branchId, destinationId] } },
+    });
+    return {
+      source: mapStock(stocks.find((row) => row.branch_id === branchId)),
+      destinationCounted: stocks.some((row) => row.branch_id === destinationId),
+    };
+  }, { isolationLevel: "RepeatableRead" });
+}
+
+export async function inventoryOverview(branchId, search, { page: requestedPage, pageSize, productId, status, lowStockThreshold }) {
+  const joins = branchId ? Prisma.sql`LEFT JOIN inventory_stocks s ON s.product_id = p.id AND s.branch_id = ${branchId}::uuid` : Prisma.empty;
+  const conditions = [];
+  if (search) {
+    const pattern = "%" + search.replace(/[\\%_]/g, "\\$&") + "%";
+    conditions.push(Prisma.sql`(p.name ILIKE ${pattern} OR p.sku ILIKE ${pattern})`);
+  }
+  if (productId) conditions.push(Prisma.sql`p.id = ${productId}::uuid`);
+  if (status) conditions.push(Prisma.sql`p.inventory_mode = 'TRACKED'`);
+  const stockConditions = {
+    UNCOUNTED: Prisma.sql`s.product_id IS NULL`,
+    OUT_OF_STOCK: Prisma.sql`s.on_hand = s.reserved`,
+    IN_STOCK: Prisma.sql`s.on_hand > s.reserved`,
+    LOW_STOCK: Prisma.sql`s.on_hand > s.reserved AND s.on_hand - s.reserved <= ${lowStockThreshold}`,
+  };
+  if (stockConditions[status]) conditions.push(stockConditions[status]);
+  const from = Prisma.sql`FROM products p ${joins} ${conditions.length ? Prisma.sql`WHERE ${Prisma.join(conditions, " AND ")}` : Prisma.empty}`;
 
   return prisma.$transaction(async (client) => {
-    const total = await client.products.count({ where });
+    const [{ count }] = await client.$queryRaw`SELECT count(*) ${from}`;
+    const total = Number(count);
     const totalPages = Math.ceil(total / pageSize);
     const page = Math.min(requestedPage, Math.max(1, totalPages));
+    const rows = await client.$queryRaw`SELECT p.id ${from} ORDER BY p.sku LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`;
     const products = await client.products.findMany({
-      where,
+      where: { id: { in: rows.map(({ id }) => id) } },
       include: { inventory_stocks: { where: branchId ? { branch_id: branchId } : {}, include: { branches: true } } },
       orderBy: { sku: "asc" },
-      take: pageSize,
-      skip: (page - 1) * pageSize,
     });
     const items = products.map((product) => ({
       id: product.id,
