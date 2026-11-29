@@ -56,7 +56,7 @@ export const saleListInclude = {
 
 export const ORDER_STATUSES = ["PENDING", "PAID", "IN_PREPARATION", "READY", "DELIVERED", "CANCELLED"];
 
-export function saleListWhere({ customerId, origin, search = "", status, view, branchId, allowedBranchIds } = {}) {
+export function saleListWhere({ customerId, origin, search = "", status, view, branchId, allowedBranchIds, paymentState } = {}) {
   const statuses = view === "active" ? ["PENDING", "PAID", "IN_PREPARATION", "READY"]
     : view === "delivered" ? ["DELIVERED"] : view === "history" ? ORDER_STATUSES : null;
   const where = {
@@ -70,6 +70,11 @@ export function saleListWhere({ customerId, origin, search = "", status, view, b
     else where.status = status;
   }
   if (allowedBranchIds) where.AND = [...(where.AND ?? []), { branch_id: { in: allowedBranchIds } }];
+  if (paymentState === "paid") {
+    where.AND = [...(where.AND ?? []), { status: { in: ["PAID", "IN_PREPARATION", "READY", "DELIVERED"] } }];
+  } else if (paymentState) {
+    where.AND = [...(where.AND ?? []), { status: "PENDING", sale_payments: { [paymentState === "partial" ? "some" : "none"]: {} } }];
+  }
   if (!search) return where;
   const number = search.replace(/^#\s*/, "");
   // Short numeric queries identify a sale number; matching them inside every
@@ -209,6 +214,27 @@ export async function findSaleById(saleId) {
   return findSaleWithClient(prisma, saleId);
 }
 
+function paymentBatchKey(key, index) {
+  return index === 0 ? key : createHash("sha256").update(`${key}:${index}`).digest("hex");
+}
+
+function findBatchIds(payments, requestKey, actorUserId) {
+  if (!requestKey) return [];
+  const allowed = payments.filter((payment) => payment.received_by === actorUserId);
+  const first = allowed.find((payment) => payment.request_key === requestKey);
+  if (!first) return [];
+  return Array.from({ length: 4 }, (_, index) => paymentBatchKey(requestKey, index))
+    .map((key) => allowed.find((payment) => payment.request_key === key && payment.request_hash === first.request_hash)?.id)
+    .filter(Boolean);
+}
+
+export async function findSalePaymentBatch(saleId, requestKey, actorUserId) {
+  const [row] = await prisma.$transaction([
+    prisma.sales.findUnique({ include: saleInclude, where: { id: saleId } }),
+  ], { isolationLevel: "RepeatableRead" });
+  return row ? { sale: mapSale(row), paymentIds: findBatchIds(row.sale_payments, requestKey, actorUserId) } : null;
+}
+
 async function loadDraftReferences(client, draft, actor) {
   const branches = actor && !hasGlobalBranchAccess(actor) ? [draft.branchId] : null;
   if (draft.customerId && !(await client.customers.findFirst({ select: { id: true }, where: { id: draft.customerId, ...customerIdentityScope(branches) } }))) {
@@ -315,6 +341,7 @@ export async function createSale(draft, actorUserId, options = {}) {
     }
     const references = await loadDraftReferences(client, draft, options.actor);
     if (references.reason) return { reason: references.reason, sale: null };
+    if (draft.expectedTotalCents != null && draft.expectedTotalCents !== references.totalCents) return { reason: "SALE_PRICE_CHANGED", sale: null };
     const authorized = await authorizeDiscount(client, draft, actorUserId);
     if (!authorized) return { reason: "DISCOUNT_AUTHORIZATION_INVALID", sale: null };
     const status = options.status === "PENDING" ? "PENDING" : "QUOTATION";
@@ -375,6 +402,7 @@ export async function updateSaleDraft(saleId, draft, actorUserId, actor) {
       if (references.discountCents >= subtotalCents) return { reason: "DISCOUNT_EXCEEDS_SUBTOTAL", sale: null };
       references = { ...references, additionsSubtotalCents: preserved, subtotalCents, totalCents: subtotalCents - references.discountCents };
     }
+    if (draft.expectedTotalCents != null && draft.expectedTotalCents !== references.totalCents) return { reason: "SALE_PRICE_CHANGED", sale: null };
     const authorized = await authorizeDiscount(client, draft, actorUserId);
     if (!authorized) return { reason: "DISCOUNT_AUTHORIZATION_INVALID", sale: null };
     await client.sale_items.deleteMany({ where: { sale_id: saleId } });
@@ -426,6 +454,7 @@ export async function confirmSale(saleId, actorUserId, actor) {
     if (actor) await assertSaleBranch({ branchId: sale.branch_id }, actor, client);
     if (sale.status === "PENDING") return { reason: null, sale: await findSaleWithClient(client, saleId) };
     if (sale.status !== "QUOTATION") return { reason: "SALE_NOT_CONFIRMABLE", sale: null };
+    if (Number(sale.discount_cents) > 0 && !sale.discount_authorized_by) return { reason: "DISCOUNT_AUTHORIZATION_INVALID", sale: null };
     if(sale.cash_session_id) await lockPaymentSession(client,sale,sale.cash_session_id,actor);
     if (sale.quotation_valid_until && sale.quotation_valid_until < new Date()) return { reason: "QUOTATION_EXPIRED", sale: null };
     if (sale.sale_items.some((item) => !item.products_sale_items_product_idToproducts.is_active)) return { reason: "PRODUCT_INACTIVE", sale: null };
@@ -457,8 +486,8 @@ export async function registerSalePayment(saleId, batch, actorUserId, options = 
     if (options.actor) await assertSaleBranch({ branchId: sale.branch_id }, options.actor, client);
     const previous = options.requestKey && sale.sale_payments.find((p) => p.request_key === options.requestKey);
     if (previous) {
-      if (previous.request_hash && previous.request_hash !== fingerprint) cashError("IDEMPOTENCY_CONFLICT","La clave de cobro corresponde a otros importes, medios o caja.");
-      return { reason: null, sale: await findSaleWithClient(client, saleId) };
+      if (previous.received_by !== actorUserId || (previous.request_hash && previous.request_hash !== fingerprint)) cashError("IDEMPOTENCY_CONFLICT","La clave de cobro corresponde a otro operador, importe, medio o caja.");
+      return { reason: null, sale: await findSaleWithClient(client, saleId), paymentIds: findBatchIds(sale.sale_payments, options.requestKey, actorUserId) };
     }
     if (sale.status !== "PENDING") return { reason: "SALE_NOT_PAYABLE", sale: null };
     if (sale.payment_method === "MERCADO_PAGO") return { reason: "PAYMENT_METHOD_MISMATCH", sale: null };
@@ -470,11 +499,13 @@ export async function registerSalePayment(saleId, batch, actorUserId, options = 
     const session = needsSession ? await lockPaymentSession(client,sale,batch.cashSessionId,options.actor) : null;
     await settleSaleInventory(client,saleId,"PAYMENT",actorUserId);
     const paidAt = Date.now();
+    const paymentIds = [];
     for (const [index,payment] of payments.entries()) {
-      const key = index === 0 ? options.requestKey : createHash("sha256").update(`${options.requestKey}:${index}`).digest("hex");
+      const key = paymentBatchKey(options.requestKey, index);
       const created = await client.sale_payments.create({ data: { amount_cents: payment.amountCents, payment_method: payment.paymentMethod,
         cash_received_cents: payment.cashReceivedCents, change_cents: payment.changeCents, reference: payment.reference, received_by: actorUserId,
         request_key: key, request_hash: fingerprint, cash_session_id: session?.id ?? null, sale_id: saleId, paid_at: new Date(paidAt+index) } });
+      paymentIds.push(created.id);
       if (payment.paymentMethod==="CASH") await client.cash_register_movements.create({data:{session_id:session.id,payment_id:created.id,movement_type:"PAYMENT",amount_cents:payment.amountCents,reason:`Cobro de venta N.º ${sale.sale_number}`,created_by:actorUserId}});
       await insertSaleEvent(client,saleId,"PAYMENT_REGISTERED",actorUserId,{details:{amountCents:payment.amountCents,paymentMethod:payment.paymentMethod,cashSessionId:session?.id??null,paymentId:created.id},previousStatus:"PENDING",newStatus:paidCents+amount===Number(sale.total_cents)?"PAID":"PENDING"});
       if (sale.customers?.email) {
@@ -486,7 +517,7 @@ export async function registerSalePayment(saleId, batch, actorUserId, options = 
     const newStatus = paidCents+amount===Number(sale.total_cents)?"PAID":"PENDING";
     if(newStatus==="PAID" && sale.origin==="IN_STORE") await settleSaleInventory(client,saleId,"SALE",actorUserId);
     await client.sales.update({where:{id:saleId},data:{payment_method:methods.size===1?[...methods][0]:"MIXED",status:newStatus,updated_by:actorUserId,...(!sale.cash_session_id && session?{cash_session_id:session.id}:{})}});
-    return {reason:null,sale:await findSaleWithClient(client,saleId)};
+    return {reason:null,sale:await findSaleWithClient(client,saleId),paymentIds};
   }, {isolationLevel:"Serializable"});
 }
 

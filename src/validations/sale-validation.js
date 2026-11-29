@@ -149,6 +149,10 @@ export function validateSaleDraftInput(input) {
         authorizationId: input.discountAuthorizationId,
         reason: input.discountReason,
       });
+  const expectedTotalCents = input.expectedTotalCents;
+  if (expectedTotalCents != null && (!Number.isSafeInteger(expectedTotalCents) || expectedTotalCents <= 0)) {
+    fail("El total revisado debe ser un entero positivo en pesos chilenos.");
+  }
 
   return {
     customerId: optionalId(input.customerId, "cliente"),
@@ -157,6 +161,7 @@ export function validateSaleDraftInput(input) {
     discount: normalizedDiscount,
     discountCents: normalizedDiscount?.amountCents ?? 0,
     discountReason: normalizedDiscount?.reason ?? null,
+    ...(expectedTotalCents != null ? { expectedTotalCents } : {}),
     externalPrescriptionId,
     items: items(input.items),
     opticalAdditions: opticalAdditions(input.opticalAdditions),
@@ -289,6 +294,7 @@ export function validateSaleListQuery(searchParams) {
   const rawOrigin = (searchParams.get("origin") ?? "").trim().toUpperCase();
   const origin = ({ WEB: "ONLINE", POS: "IN_STORE" })[rawOrigin] ?? (rawOrigin || null);
   const view = searchParams.get("view") || null;
+  const paymentState = searchParams.get("paymentState") || null;
 
   if (!Number.isInteger(page) || page < 1) fail("La página no es válida.");
   if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
@@ -299,6 +305,7 @@ export function validateSaleListQuery(searchParams) {
   if (search.length > 100) fail("La búsqueda no puede superar 100 caracteres.");
   if (origin && !["ONLINE", "IN_STORE"].includes(origin)) fail("El origen no es válido.");
   if (view && !["active", "delivered", "history"].includes(view)) fail("La vista de pedidos no es válida.");
+  if (paymentState && !["unpaid", "partial", "paid"].includes(paymentState)) fail("El estado de cobro no es válido.");
 
   return {
     customerId: rawCustomerId ? validateSaleId(rawCustomerId, "cliente") : null,
@@ -309,5 +316,6 @@ export function validateSaleListQuery(searchParams) {
     search,
     status,
     view,
+    ...(paymentState ? { paymentState } : {}),
   };
 }

@@ -14,6 +14,7 @@ import {
   countSalesByStatus,
   findReceiptBySaleId,
   findSaleById,
+  findSalePaymentBatch,
   issueSaleReceipt as issueSaleReceiptRepository,
   listSaleEvents,
   listSales,
@@ -66,6 +67,7 @@ const REPOSITORY_ERRORS = Object.freeze({
   SALE_NOT_EDITABLE: ["SALE_NOT_EDITABLE", "Solo una cotización puede editarse.", 409],
   SALE_NOT_FOUND: ["SALE_NOT_FOUND", "No se encontró la venta.", 404],
   SALE_NOT_PAYABLE: ["SALE_NOT_PAYABLE", "Solo una venta pendiente puede recibir abonos.", 409],
+  SALE_PRICE_CHANGED: ["SALE_PRICE_CHANGED", "Los precios cambiaron. Revisa el total actualizado antes de continuar.", 409],
   UNEXPECTED_LENS_MOUNT: ["UNEXPECTED_LENS_MOUNT", "Solo los cristales pueden tener una montura asociada.", 409],
 });
 
@@ -220,10 +222,21 @@ export async function registerSalePayment(saleId, input, actor, dependencies = {
     if (current.branchId) await inventoryBranchAccess(actor, current.branchId);
     if (current.origin === "IN_STORE" || input?.cashSessionId || input?.paymentMethod === "CASH" || input?.payments?.some((p)=>p.paymentMethod === "CASH")) requirePermissions(actor,["cash.operate"]);
   }
-  return unwrap(await (dependencies.registerSalePayment ?? registerSalePaymentRepository)(
+  const result = await (dependencies.registerSalePayment ?? registerSalePaymentRepository)(
     validateSaleId(saleId), validateSalePaymentsInput(input), actor.userId,
     { requestKey: dependencies.requestKey ?? null, actor },
-  ));
+  );
+  const sale = unwrap(result);
+  return result.paymentIds ? { ...sale, registeredPaymentIds: result.paymentIds } : sale;
+}
+
+export async function getSalePaymentBatch(saleId, requestKey, actor) {
+  requirePermissions(actor, [PERMISSIONS.SALES_READ, PERMISSIONS.SALES_PAYMENTS_REGISTER]);
+  if (!requestKey) throw new AppError({ code: "IDEMPOTENCY_KEY_REQUIRED", message: "El cobro requiere identificador de operación.", status: 400 });
+  const result = await findSalePaymentBatch(validateSaleId(saleId), requestKey, actor.userId);
+  if (!result) throwRepositoryReason("SALE_NOT_FOUND");
+  await assertSaleBranch(result.sale, actor);
+  return result;
 }
 
 export async function changeSaleStatus(saleId, input, actor, dependencies = {}) {
