@@ -225,52 +225,6 @@ export default function HomePage() {
           </div>
         </section>
 
-        <section
-          className={styles.services}
-          id="stylo"
-          aria-label="Servicios de Óptica Stylo"
-        >
-          <article className={styles.evaluationCard}>
-            <span className={styles.serviceIcon}>
-              <Icon name="calendar" size={25} />
-            </span>
-            <h3>Evaluación visual</h3>
-            <p>
-              Consulta los profesionales y horarios disponibles para reservar
-              tu evaluación visual.
-            </p>
-            <Link href="/reservar">
-              Reserva de hora <Icon name="calendar" size={15} />
-            </Link>
-          </article>
-          <div className={styles.serviceStack}>
-            <article>
-              <span className={styles.serviceIcon}>
-                <Icon name="file" size={21} />
-              </span>
-              <div>
-                <h3>Comprobantes de compra</h3>
-                <p>
-                  Conserva tu comprobante. Si necesitas solicitar un reembolso,
-                  consulta los requisitos y la cobertura directamente con tu aseguradora.
-                </p>
-              </div>
-            </article>
-            <article>
-              <span className={styles.serviceIcon}>
-                <Icon name="cart" size={21} />
-              </span>
-              <div>
-                <h3>Retiro en tienda</h3>
-                <p>
-                  Retira tus lentes en la sucursal con disponibilidad que elijas
-                  después de confirmar tu compra.
-                </p>
-              </div>
-            </article>
-          </div>
-        </section>
-
         <section className={styles.reviews} aria-labelledby="reviews-title">
           <div className={styles.reviewsLead}>
             <div>

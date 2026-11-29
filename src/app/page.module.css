@@ -413,77 +413,6 @@
   height: 7px;
   width: 7px;
 }
-.services {
-  display: grid;
-  gap: 2rem;
-  grid-template-columns: 1fr 1fr;
-  margin: 0 auto;
-  max-width: 1440px;
-  padding: clamp(4.5rem, 8vw, 7rem) 1.5rem;
-}
-.services article {
-  background: #f3f4f4;
-  border: 1px solid #e0e3e4;
-  border-radius: 40px;
-}
-.evaluationCard {
-  align-items: flex-start;
-  display: flex;
-  flex-direction: column;
-  padding: 2.25rem;
-}
-.serviceIcon {
-  align-items: center;
-  background: #d8f5ef;
-  border-radius: 16px;
-  color: #073a32;
-  display: flex;
-  height: 50px;
-  justify-content: center;
-  width: 50px;
-}
-.services h3 {
-  font-size: 1.35rem;
-  letter-spacing: -0.03em;
-  margin: 1.3rem 0 0.55rem;
-}
-.services p {
-  color: #5c6060;
-  font-size: 0.78rem;
-  line-height: 1.65;
-  margin: 0;
-}
-.evaluationCard > a {
-  align-items: center;
-  color: #073a32;
-  display: flex;
-  font-size: 0.76rem;
-  font-weight: 700;
-  gap: 0.5rem;
-  margin-top: auto;
-  padding-top: 2rem;
-  text-decoration: none;
-}
-.serviceStack {
-  display: grid;
-  gap: 1.4rem;
-}
-.serviceStack article {
-  align-items: center;
-  display: flex;
-  gap: 1.3rem;
-  padding: 1.65rem 2rem;
-}
-.serviceStack article h3 {
-  font-size: 1rem;
-  margin: 0 0 0.35rem;
-}
-.serviceStack .serviceIcon {
-  border-radius: 50%;
-  flex: 0 0 auto;
-  height: 44px;
-  width: 44px;
-}
 .reviews {
   background: #073a32;
   border-radius: 40px 40px 0 0;
@@ -596,9 +525,6 @@
   .tryOnInner {
     grid-template-columns: 1fr;
   }
-  .services {
-    grid-template-columns: 1fr;
-  }
   .reviewsLead {
     align-items: flex-start;
     flex-direction: column;
@@ -653,8 +579,7 @@
   .lenses {
     grid-column: auto;
   }
-  .categories,
-  .services {
+  .categories {
     padding-left: 1rem;
     padding-right: 1rem;
   }
@@ -671,9 +596,6 @@
   .tryOnMedia img {
     border-radius: 24px;
   }
-  .serviceStack article {
-    align-items: flex-start;
-  }
   .reviews {
     border-radius: 28px 28px 0 0;
     padding-left: 1rem;
@@ -688,8 +610,7 @@
 /* Comportamiento fluido para zoom del navegador, pantallas bajas y dispositivos angostos. */
 .heroCopy,
 .sectionLead > div,
-.tryOnCopy,
-.serviceStack article > div {
+.tryOnCopy {
   min-width: 0;
 }
 
@@ -726,9 +647,6 @@
     overflow-wrap: anywhere;
   }
 
-  .serviceStack article {
-    padding: 1.35rem;
-  }
 
   .tryOnMedia > span {
     right: 8px;

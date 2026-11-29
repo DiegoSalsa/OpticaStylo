@@ -7,7 +7,6 @@ const navigation = [
   { href: "/tienda", label: "Tienda" },
   { href: "/virtual-try-on/3d", label: "Prueba Virtual" },
   { href: "/reservar", label: "Reserva Evaluación" },
-  { href: "/#stylo", label: "Nosotros" },
 ];
 
 export default function PublicHeader() {
