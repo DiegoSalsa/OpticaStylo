@@ -40,11 +40,12 @@ export async function findProductById(productId) {
   return mapProduct(await prisma.products.findUnique({ where: { id: productId } }));
 }
 
-export async function listProducts({ category, excludeCategory = null, includeTestData = true, isActive, page, pageSize, search, sort = "featured", prescription = "all", availability = "all" }) {
+export async function listProducts({ category, excludeCategory = null, includeTestData = true, isActive, page, pageSize, search, sku, sort = "featured", prescription = "all", availability = "all" }) {
   const onlineBranch = { is_active: true, OR: [{ pickup_enabled: true }, { shipping_enabled: true }] };
   const hasOnlineBranch = availability === "available" && Boolean(await prisma.branches.findFirst({where:onlineBranch,select:{id:true}}));
   const where = {
     ...(category ? { category } : {}),
+    ...(sku ? { sku } : {}),
     ...(excludeCategory ? { NOT: { category: excludeCategory } } : {}),
     ...(typeof isActive === "boolean" ? { is_active: isActive } : {}),
     ...(!includeTestData ? { is_test_data: false } : {}),

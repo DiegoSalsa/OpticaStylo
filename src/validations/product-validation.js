@@ -98,6 +98,8 @@ export function validateProductListQuery(searchParams) {
   const page = Number(searchParams.get("page") ?? "1");
   const pageSize = Number(searchParams.get("pageSize") ?? String(DEFAULT_PAGE_SIZE));
   const search = (searchParams.get("search") ?? "").trim();
+  const rawSku = searchParams.get("sku");
+  const sku = rawSku === null ? null : requiredText(rawSku, "El SKU", 80).toUpperCase();
   const rawCategory = searchParams.get("category");
   const category = rawCategory ? rawCategory.trim().toUpperCase() : null;
   const rawExcludedCategory = searchParams.get("excludeCategory");
@@ -126,5 +128,6 @@ export function validateProductListQuery(searchParams) {
     page,
     pageSize,
     search,
+    ...(sku ? { sku } : {}),
   };
 }
