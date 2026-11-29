@@ -3,6 +3,7 @@ import Image from "next/image";
 import PublicFooter from "@/components/navigation/public-footer";
 import PublicHeader from "@/components/navigation/public-header";
 import FeaturedProducts from "@/components/store/featured-products";
+import LensGuide from "@/components/store/lens-guide";
 import Icon from "@/components/ui/icon";
 import styles from "./page.module.css";
 
@@ -100,7 +101,7 @@ export default function HomePage() {
             </Link>
             <Link
               className={`${styles.bentoCard} ${styles.lenses}`}
-              href="/tienda?category=FRAME"
+              href="#tipos-de-cristales"
             >
               <Image
                 alt="Cristales configurados junto a un marco"
@@ -112,11 +113,10 @@ export default function HomePage() {
               <div className={styles.cardCopy}>
                 <h3>Cristales para tu marco</h3>
                 <p>
-                  Elige un marco y configura sus cristales como parte de la
-                  misma compra.
+                  Compara las opciones para ver de cerca, de lejos o a distintas distancias.
                 </p>
                 <strong>
-                  Elegir marco <Icon name="chevron" size={13} />
+                  Ver tipos de cristales <Icon name="chevron" size={13} />
                 </strong>
               </div>
             </Link>
@@ -147,6 +147,8 @@ export default function HomePage() {
             </Link>
           </div>
         </section>
+
+        <LensGuide />
 
         <section className={styles.products} aria-labelledby="favorites-title">
           <div className={styles.centerHeading}>

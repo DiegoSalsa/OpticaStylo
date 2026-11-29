@@ -1357,6 +1357,14 @@
       "changes": {
         "constraint:transactional_email_outbox:transactional_email_template": "910080c9b4913080fa7e6078226bd190e84b96e85dbb1d82a6b375f57c262b21"
       }
+    },
+    {
+      "name": "20261129000000_reference_lens_names",
+      "checksums": [
+        "497a5b441274f45015bb1c9b037dbe5d7ecdd7f36305f8b186b238fc1d8494a2",
+        "788fb8e77fb6e3f953f9b778d0981a7b229525f7b16a8684ad210df885d8ac6e"
+      ],
+      "changes": {}
     }
   ],
   "legacyShape": {
