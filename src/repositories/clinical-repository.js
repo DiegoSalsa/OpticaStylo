@@ -274,8 +274,8 @@ export async function addClinicalEncounterAddendum(id,data,actorId,requestKey) {
     return {addendum:mapAddendum(created),reason:null};
   });
 }
-export async function listPatientClinicalHistory(patientId,professionalId,page=1,branchId=null){
+export async function listPatientClinicalHistory(patientId,professionalId,page=1,branchId=null,pageSize=20){
   const where={patient_id:patientId,branch_id:branchId,OR:[{status:"FINALIZED"},...(professionalId?[{status:"DRAFT",professional_id:professionalId}]:[])]};
-  const [rows,total]=await prisma.$transaction([prisma.clinical_encounters.findMany({where,include:encounterInclude,orderBy:[{encounter_date:{sort:"desc",nulls:"last"}},{created_at:"desc"},{id:"desc"}],take:20,skip:(page-1)*20}),prisma.clinical_encounters.count({where})]);
-  return {encounters:rows.map((row)=>{const result=mapEncounter(row);return {id:result.id,type:result.type,recordNumber:result.recordNumber,encounterDate:result.encounterDate,createdAt:result.createdAt,status:result.status,professional:result.professional,version:result.version,appointmentId:result.appointmentId};}),page,total,totalPages:Math.ceil(total/20)};
+  const [rows,total]=await prisma.$transaction([prisma.clinical_encounters.findMany({where,include:encounterInclude,orderBy:[{encounter_date:{sort:"desc",nulls:"last"}},{created_at:"desc"},{id:"desc"}],take:pageSize,skip:(page-1)*pageSize}),prisma.clinical_encounters.count({where})]);
+  return {encounters:rows.map((row)=>{const result=mapEncounter(row);return {id:result.id,type:result.type,recordNumber:result.recordNumber,encounterDate:result.encounterDate,createdAt:result.createdAt,status:result.status,professional:result.professional,version:result.version,appointmentId:result.appointmentId};}),page,pageSize,total,totalPages:Math.ceil(total/pageSize)};
 }

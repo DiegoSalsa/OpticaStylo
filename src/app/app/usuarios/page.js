@@ -178,6 +178,7 @@ export default function UsersPage() {
               Buscar
             </button>
           </form>
+          <Pagination {...list} label="usuarios" above />
           {list.status === "loading" ? (
             <p className="directory-state">Cargando usuarios…</p>
           ) : list.status === "error" ? null : !items.length ? (
@@ -217,7 +218,6 @@ export default function UsersPage() {
               ))}
             </div>
           )}
-          <Pagination {...list} label="usuarios" />
         </section>
         <section className="app-card management-editor">
           {!selectedId && !canCreate ? (

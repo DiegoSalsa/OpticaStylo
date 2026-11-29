@@ -174,6 +174,7 @@ export default function CustomersPage() {
             </button>
           </form>
           <div className="management-fields"><label className="field"><span>Segmento comercial</span><select value={segment} onChange={e=>setSegment(e.target.value)}><option value="ALL">Todos los clientes</option><option value="NEW">Registrados en el período</option><option value="PREVIOUS">Con compras anteriores</option><option value="REPEAT">Recurrentes · dos o más compras</option><option value="INACTIVE">Sin compras recientes</option><option value="QUOTED">Con cotizaciones vigentes</option></select></label><label className="field"><span>Período del filtro, en días</span><input type="number" min="1" max="3650" value={days} onChange={e=>setDays(e.target.value)}/></label><button className="app-button app-button--soft" type="button" onClick={()=>list.setFilters({search:query.trim(),segment,days})}>Aplicar segmento</button></div>
+          <Pagination {...list} label="clientes" above />
           {list.status === "loading" ? (
             <p className="directory-state">Cargando clientes…</p>
           ) : list.status === "error" ? null : !items.length ? (
@@ -200,15 +201,14 @@ export default function CustomersPage() {
                     <strong>
                       {customer.firstNames} {customer.lastNames}
                     </strong>
-                    <small>{customer.rut}</small>
-                    <small>{customer.email}</small><small>{customer.summary?.purchaseCount??0} compras válidas{customer.summary?.recurring?" · Recurrente":""}</small>
+                    <small>{customer.rut} · {customer.summary?.purchaseCount ?? 0} compras válidas{customer.summary?.recurring ? " · Recurrente" : ""}</small>
+                    {customer.email && <small>{customer.email}</small>}
                   </span>
                   <i className="status-dot" />
                 </button>
               ))}
             </div>
           )}
-          <Pagination {...list} label="clientes" />
         </section>
         <section className="app-card management-editor">
           {status === "loading-detail" ? (

@@ -2,12 +2,12 @@
 
 import { useCallback, useEffect, useReducer, useState } from "react";
 import { readResponse } from "./internal-shell";
-import { INTERNAL_PAGE_SIZE, paginationReducer, resourceUrl } from "../../utils/pagination.js";
+import { ADMIN_LIST_PAGE_SIZE, paginationReducer, resourceUrl } from "../../utils/pagination.js";
 
 export default function usePaginatedResource(endpoint, { enabled = true, initialFilters = {}, reloadKey = 0 } = {}) {
   const [request, dispatch] = useReducer(paginationReducer, { filters: initialFilters, page: 1, revision: 0 });
   const [result, setResult] = useState(null);
-  const url = resourceUrl(endpoint, request.filters, request.page);
+  const url = resourceUrl(endpoint, request.filters, request.page, ADMIN_LIST_PAGE_SIZE);
   const key = `${url}:${request.revision}:${reloadKey}`;
 
   useEffect(() => {
@@ -37,7 +37,7 @@ export default function usePaginatedResource(endpoint, { enabled = true, initial
   const current = enabled && result?.key === key;
   const status = !current ? "loading" : result.error ? "error" : "ready";
   return {
-    ...(current && result.data ? result.data : { items: [], page: request.page, pageSize: INTERNAL_PAGE_SIZE, total: 0, totalPages: 0 }),
+    ...(current && result.data ? result.data : { items: [], page: request.page, pageSize: ADMIN_LIST_PAGE_SIZE, total: 0, totalPages: 0 }),
     error: current ? result.error : "", filters: request.filters, reload, setFilters, setPage, status,
   };
 }

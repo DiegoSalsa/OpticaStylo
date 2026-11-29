@@ -213,35 +213,42 @@ for (const width of [390, 768, 1440]) {
     await login(page);
     await page.goto("/app/inventario");
     await chooseBranch(page, sample.main.id);
+    const stock = page.getByRole("region", { name: "Existencias", exact: true });
+    const stockRows = stock.getByRole("table").locator("tbody tr");
+    await expect(stockRows).toHaveCount(10);
+    await pages(stock, "existencias").getByRole("button", { name: "Siguiente" }).click();
+    await expect(pages(stock, "existencias").getByRole("button", { name: "Página 2", exact: true })).toHaveAttribute("aria-current", "page");
+    await expect(stockRows).toHaveCount(10);
+
     const shipments = transfers(page);
     const records = history(page);
-    await expect(shipments.getByText("Página 1 de 7")).toBeVisible();
-    await pages(shipments, "transferencias").getByRole("button", { name: "Página 7" }).click();
-    await expect(shipments.getByText("Página 7 de 7")).toBeVisible();
+    await expect(shipments.getByText("Página 1 de 13")).toBeVisible();
+    await pages(shipments, "transferencias").getByRole("button", { name: "Página 13" }).click();
+    await expect(shipments.getByText("Página 13 de 13")).toBeVisible();
     await expect(pages(shipments, "transferencias").getByRole("button", { name: "Siguiente" })).toBeDisabled();
     await shipments.getByRole("combobox", { name: "Estado del traspaso" }).selectOption("RECEIVED");
-    await expect(shipments.getByText("Página 1 de 6")).toBeVisible();
+    await expect(shipments.getByText("Página 1 de 12")).toBeVisible();
     const shipmentPagination = pages(shipments, "transferencias");
-    await shipmentPagination.getByRole("button", { name: "Página 6", exact: true }).click();
-    await expect(shipments.getByText("Mostrando 101–120 de 120")).toBeVisible();
+    await shipmentPagination.getByRole("button", { name: "Página 12", exact: true }).click();
+    await expect(shipments.getByText("Mostrando 111–120 de 120")).toBeVisible();
     await expect(shipmentPagination.getByRole("button", { name: "Siguiente", exact: true })).toBeDisabled();
     await shipments.getByRole("combobox", { name: "Estado del traspaso" }).selectOption("CANCELLED");
     await expect(shipments.getByText("Sin transferencias para este filtro.")).toBeVisible();
 
     await pages(records, "productos del historial").getByRole("button", { name: "Siguiente" }).click();
-    await expect(pages(records, "productos del historial").getByRole("button", { name: "Página 2" })).toHaveAttribute("aria-current", "page");
+    await expect(pages(records, "productos del historial").getByRole("button", { name: "Página 2", exact: true })).toHaveAttribute("aria-current", "page");
     const query = records.getByRole("textbox", { name: "Buscar producto en el historial" });
     await query.fill(sample.historyProduct.sku);
     await records.getByRole("button", { name: "Buscar por nombre o SKU" }).click();
     await records.getByRole("combobox", { name: "Producto del historial" }).selectOption(sample.historyProduct.id);
 
     const historyPagination = pages(records, "movimientos");
-    await expect(historyPagination.getByRole("button", { name: "Página 1" })).toHaveAttribute("aria-current", "page");
+    await expect(historyPagination.getByRole("button", { name: "Página 1", exact: true })).toHaveAttribute("aria-current", "page");
     await historyPagination.getByRole("button", { name: "Siguiente" }).click();
-    await expect(historyPagination.getByRole("button", { name: "Página 2" })).toHaveAttribute("aria-current", "page");
+    await expect(historyPagination.getByRole("button", { name: "Página 2", exact: true })).toHaveAttribute("aria-current", "page");
     await expect(records.getByText("Producto seleccionado: " + sample.historyProduct.sku, { exact: false })).toBeVisible();
     await expect(records.getByRole("combobox", { name: "Producto del historial" })).toHaveValue(sample.historyProduct.id);
-    await expect(records.getByRole("table").getByRole("row")).toHaveCount(21);
+    await expect(records.getByRole("table").getByRole("row")).toHaveCount(11);
     await historyPagination.getByRole("button", { name: "Anterior", exact: true }).click();
     await expect(historyPagination.getByRole("button", { name: "Página 1", exact: true })).toHaveAttribute("aria-current", "page");
 
@@ -255,7 +262,7 @@ for (const width of [390, 768, 1440]) {
     await expect(records).toHaveCount(1);
     await expect(shipments.getByRole("combobox", { name: "Estado del traspaso" })).toHaveValue("");
     await expect(records.getByText("Producto seleccionado:", { exact: false })).toHaveCount(0);
-    await expect(historyPagination.getByRole("button", { name: "Página 1" })).toHaveAttribute("aria-current", "page");
+    await expect(historyPagination.getByRole("button", { name: "Página 1", exact: true })).toHaveAttribute("aria-current", "page");
   });
 }
 
@@ -278,8 +285,8 @@ test("Paginación de Inventario reintenta un error y permite recibir y cancelar 
   await expect(shipments.getByRole("alert")).toContainText("Error temporal de traspasos");
   await shipments.getByRole("button", { name: "Reintentar" }).click();
   await expect(shipments.getByRole("alert")).toHaveCount(0);
-  await pages(shipments, "transferencias").getByRole("button", { name: "Página 7" }).click();
-  await expect(shipments.getByText("Página 7 de 7")).toBeVisible();
+  await pages(shipments, "transferencias").getByRole("button", { name: "Página 13" }).click();
+  await expect(shipments.getByText("Página 13 de 13")).toBeVisible();
   for (const [label, row, status] of [
     ["Confirmar recepción física", sample.inbound, "RECEIVED"],
     ["Cancelar y devolver al origen", sample.outbound, "CANCELLED"],
@@ -287,7 +294,7 @@ test("Paginación de Inventario reintenta un error y permite recibir y cancelar 
     const action = shipments.getByRole("button", { name: label });
     await action.click();
     await expect(action).toHaveCount(0);
-    await expect(shipments.getByText("Página 7 de 7")).toBeVisible();
+    await expect(shipments.getByText("Página 13 de 13")).toBeVisible();
     expect((await prisma.inventory_transfers.findUniqueOrThrow({ where: { id: row.id } })).status).toBe(status);
   }
 });
@@ -305,7 +312,7 @@ test("Paginación de Inventario conserva la selección fuera de la página de re
 
   await search.fill("Paginación marco");
   await submit.click();
-  await expect(records.getByText("Mostrando 1–20 de 34")).toBeVisible();
+  await expect(records.getByText("Mostrando 1–10 de 34")).toBeVisible();
   await product.selectOption({ index: 1 });
   const selectedId = await product.inputValue();
   const selected = product.locator('option[value="' + selectedId + '"]');
@@ -314,7 +321,7 @@ test("Paginación de Inventario conserva la selección fuera de la página de re
   await expect(records.getByRole("table").getByRole("row")).toHaveCount(2);
 
   await results.getByRole("button", { name: "Siguiente", exact: true }).click();
-  await expect(records.getByText("Mostrando 21–34 de 34")).toBeVisible();
+  await expect(records.getByText("Mostrando 11–20 de 34")).toBeVisible();
   await expect(product).toHaveValue(selectedId);
   await expect(selected).toHaveText(name + " (seleccionado, fuera de estos resultados)");
   await expect(records.getByRole("table").getByText(name.split(" · ")[0], { exact: true })).toBeVisible();
@@ -322,7 +329,7 @@ test("Paginación de Inventario conserva la selección fuera de la página de re
   await expect(search).toHaveValue("Paginación marco");
 
   await results.getByRole("button", { name: "Anterior", exact: true }).click();
-  await expect(records.getByText("Mostrando 1–20 de 34")).toBeVisible();
+  await expect(records.getByText("Mostrando 1–10 de 34")).toBeVisible();
   await expect(selected).toHaveCount(1);
   await expect(selected).toHaveText(name);
 
@@ -344,7 +351,7 @@ test("Paginación de Inventario actualiza el historial después de registrar un 
   await records.getByRole("button", { name: "Buscar por nombre o SKU" }).click();
   await records.getByRole("combobox", { name: "Producto del historial" }).selectOption(sample.historyProduct.id);
   await pages(records, "movimientos").getByRole("button", { name: "Siguiente" }).click();
-  await expect(pages(records, "movimientos").getByRole("button", { name: "Página 2" })).toHaveAttribute("aria-current", "page");
+  await expect(pages(records, "movimientos").getByRole("button", { name: "Página 2", exact: true })).toHaveAttribute("aria-current", "page");
 
   await page.getByRole("textbox", { name: "Buscar producto", exact: true }).fill(sample.historyProduct.sku);
   await page.getByRole("button", { name: "Buscar", exact: true }).click();
@@ -354,6 +361,6 @@ test("Paginación de Inventario actualiza el historial después de registrar un 
   await page.getByRole("button", { name: "Confirmar movimiento" }).click();
 
   await expect(records.getByText("Movimiento registrado desde la interfaz")).toBeVisible();
-  await expect(pages(records, "movimientos").getByRole("button", { name: "Página 1" })).toHaveAttribute("aria-current", "page");
+  await expect(pages(records, "movimientos").getByRole("button", { name: "Página 1", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(records.getByText("Producto seleccionado: " + sample.historyProduct.sku, { exact: false })).toBeVisible();
 });

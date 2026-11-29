@@ -188,6 +188,7 @@ export default function PatientsPage() {
               Buscar
             </button>
           </form>
+          <Pagination {...list} label="pacientes" above />
           {list.status === "loading" ? (
             <p className="directory-state">Cargando pacientes…</p>
           ) : list.status === "error" ? null : !items.length ? (
@@ -222,7 +223,6 @@ export default function PatientsPage() {
               ))}
             </div>
           )}
-          <Pagination {...list} label="pacientes" />
         </section>
         <section className="app-card management-editor">
           {status === "loading-detail" ? (

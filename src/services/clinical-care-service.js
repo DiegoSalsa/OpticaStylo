@@ -37,8 +37,10 @@ export async function clinicalPatients(query, actor) {
   await requireClinicalProfessional(actor);
   const patientId = query.get("patientId"),
     search = (query.get("search") ?? "").trim(),
-    page = Number(query.get("page") ?? 1);
-  if (search.length > 100 || !Number.isSafeInteger(page) || page < 1) clinicalInvalid("La búsqueda o la página no es válida.");
+    page = Number(query.get("page") ?? 1),
+    pageSize = Number(query.get("pageSize") ?? 20);
+  if (search.length > 100 || !Number.isSafeInteger(page) || page < 1 || page > 100000) clinicalInvalid("La búsqueda o la página no es válida.");
+  if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100) clinicalInvalid("El tamaño de página debe estar entre 1 y 100.");
   const branches = await clinicalBranchIds(actor);
   const scope = careScope(actor.userId, branches);
   if (patientId) {
@@ -125,8 +127,8 @@ export async function clinicalPatients(query, actor) {
     }, {
       id: "asc"
     }],
-    take: 20,
-    skip: (page - 1) * 20
+    take: pageSize,
+    skip: (page - 1) * pageSize
   }), prisma.patients.count({
     where
   })]);
@@ -139,7 +141,8 @@ export async function clinicalPatients(query, actor) {
     })),
     page,
     total,
-    totalPages: Math.ceil(total / 20)
+    pageSize,
+    totalPages: Math.ceil(total / pageSize)
   };
 }
 export async function getCareAssignments(query, actor) {

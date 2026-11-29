@@ -155,16 +155,18 @@ export async function addEncounterAddendum(encounterId, input, actor, {
   return result.addendum;
 }
 export async function getPatientClinicalHistory(patientId, actor, {
-  page = 1, branchId: requestedBranch
+  page = 1, pageSize = 20, branchId: requestedBranch
 } = {}) {
   await requireClinicalProfessional(actor);
   const id = validateClinicalPatientId(patientId);
   const branchId = await operationBranch(actor, requestedBranch);
   await requireAssignment(id, actor, branchId);
   const value = Number(page);
+  const size = Number(pageSize);
   if (!Number.isSafeInteger(value) || value < 1 || value > 100000) clinicalInvalid("La página del historial no es válida.");
+  if (!Number.isSafeInteger(size) || size < 1 || size > 100) clinicalInvalid("El tamaño de página debe estar entre 1 y 100.");
   return {
     patientId: id,
-    ...(await listPatientClinicalHistory(id, actor.userId, value, branchId))
+    ...(await listPatientClinicalHistory(id, actor.userId, value, branchId, size))
   };
 }

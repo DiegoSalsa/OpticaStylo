@@ -59,8 +59,8 @@
   display: grid;
   font: inherit;
   gap: 0.75rem;
-  grid-template-columns: 42px minmax(0, 1fr) 10px;
-  padding: 0.75rem;
+  grid-template-columns: 36px minmax(0, 1fr) 10px;
+  padding: 0.45rem 0.65rem;
   text-align: left;
   width: 100%;
 }
@@ -78,10 +78,10 @@
   display: grid;
   font-size: 0.72rem;
   font-weight: 850;
-  height: 42px;
+  height: 36px;
   place-items: center;
   text-transform: uppercase;
-  width: 42px;
+  width: 36px;
 }
 .management-item strong,
 .management-item small {

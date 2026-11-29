@@ -191,8 +191,8 @@ for (const width of [390, 768, 1440]) {
     }
     await expect(paymentNav.getByRole("button", { name: "Página 2", exact: true })).toHaveAttribute("aria-current", "page");
     await expect(movementNav.getByRole("button", { name: "Página 1", exact: true })).toHaveAttribute("aria-current", "page");
-    await movementNav.getByRole("button", { name: "Página 7", exact: true }).click();
-    await expect(movements.getByText("Mostrando 121–140 de 140")).toBeVisible();
+    await movementNav.getByRole("button", { name: "Página 14", exact: true }).click();
+    await expect(movements.getByText("Mostrando 131–140 de 140")).toBeVisible();
     await expect(movementNav.getByRole("button", { name: "Siguiente", exact: true })).toBeDisabled();
     await expect(paymentNav.getByRole("button", { name: "Página 2", exact: true })).toHaveAttribute("aria-current", "page");
     await expect(cash.getByText("60 ventas con cobros", { exact: false })).toBeVisible();
@@ -207,7 +207,7 @@ test("Paginación de Caja permite revertir un retiro antiguo con trazabilidad", 
   await cash.getByText("Movimientos y pagos de esta sesión", { exact: true }).click();
   const movements = cash.getByRole("region", { name: "Libro de movimientos" });
   const nav = paging(movements, "movimientos de caja");
-  await nav.getByRole("button", { name: "Página 7", exact: true }).click();
+  await nav.getByRole("button", { name: "Página 14", exact: true }).click();
   await nav.getByRole("button", { name: "Página 1", exact: true }).click();
   const row = movements.getByRole("row").filter({ hasText: sample.oldWithdrawal.reason });
   await row.getByText("Reversar", { exact: true }).click();
@@ -274,15 +274,15 @@ test("Paginación de Caja reintenta el historial y abre un cierre de la última 
   await page.unroute(historyRequest, unavailable);
   await history.getByRole("button", { name: "Reintentar" }).click();
   const nav = paging(history, "sesiones de caja");
-  await nav.getByRole("button", { name: "Página 4", exact: true }).click();
+  await nav.getByRole("button", { name: "Página 7", exact: true }).click();
   await expect(history.getByText("Mostrando 61–62 de 62")).toBeVisible();
   await expect(nav.getByRole("button", { name: "Siguiente", exact: true })).toBeDisabled();
   await history.getByRole("button", { name: "Ver cierre", exact: true }).click();
   await expect(cash.getByText("Cierre guardado", { exact: false })).toBeVisible();
   await cash.getByText("Movimientos y pagos de esta sesión", { exact: true }).click();
   const payments = cash.getByRole("region", { name: "Libro de pagos" });
-  await paging(payments, "pagos de caja").getByRole("button", { name: "Página 6", exact: true }).click();
-  await expect(payments.getByText("Mostrando 101–120 de 120")).toBeVisible();
+  await paging(payments, "pagos de caja").getByRole("button", { name: "Página 12", exact: true }).click();
+  await expect(payments.getByText("Mostrando 111–120 de 120")).toBeVisible();
   await expect(cash.getByText("60 ventas con cobros", { exact: false })).toBeVisible();
   await expect(cash.getByRole("button", { name: "Confirmar reverso" })).toHaveCount(0);
 });

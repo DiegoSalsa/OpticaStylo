@@ -22,7 +22,7 @@ async function search(page, name, query) {
 async function openDirectory(page, slug, query) {
   await page.goto(`/app/${slug}`);
   await search(page,`Buscar ${slug}`,query);
-  await expect(page.getByText("Mostrando 1–20 de 123",{exact:true})).toBeVisible();
+  await expect(page.getByText("Mostrando 1–10 de 123",{exact:true})).toBeVisible();
 }
 
 for (const [slug,query] of [["clientes","Cliente"],["pacientes","Paciente"],["usuarios","Usuario"],["productos","Producto"]]) {
@@ -32,9 +32,9 @@ for (const [slug,query] of [["clientes","Cliente"],["pacientes","Paciente"],["us
     await openDirectory(page,slug,query);
     await page.getByRole("button",{name:"Siguiente",exact:true}).focus();
     await page.keyboard.press("Enter");
-    await expect(page.getByText("Mostrando 21–40 de 123",{exact:true})).toBeVisible();
+    await expect(page.getByText("Mostrando 11–20 de 123",{exact:true})).toBeVisible();
     await page.getByRole("button",{name:"Página 5",exact:true}).click();
-    await page.getByRole("button",{name:"Página 7",exact:true}).click();
+    await page.getByRole("button",{name:"Página 13",exact:true}).click();
     await expect(page.getByText("Mostrando 121–123 de 123",{exact:true})).toBeVisible();
     await expect(page.getByRole("button",{name:"Siguiente",exact:true})).toBeDisabled();
     await search(page,`Buscar ${slug}`,`${query}122`);
@@ -51,11 +51,11 @@ for (const [slug,query] of [["clientes","Cliente"],["pacientes","Paciente"],["us
 test("filtros de productos reinician página y total decreciente se ajusta conservando editor",async({page})=>{
   await openDirectory(page,"productos","Producto");
   await page.getByRole("button",{name:"Página 5",exact:true}).click();
-  await page.getByRole("button",{name:"Página 7",exact:true}).click();
+  await page.getByRole("button",{name:"Página 13",exact:true}).click();
   await page.getByLabel("Estado del listado").selectOption("true");
   await page.getByLabel("Categoría del listado").selectOption("FRAME");
-  await expect(page.getByText("Mostrando 1–20 de 62",{exact:true})).toBeVisible();
-  await page.getByRole("button",{name:"Página 4",exact:true}).click();
+  await expect(page.getByText("Mostrando 1–10 de 62",{exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"Página 7",exact:true}).click();
   await expect(page.getByText("Mostrando 61–62 de 62",{exact:true})).toBeVisible();
   try {
     for(const name of ["Producto120","Producto122"]) {
@@ -64,7 +64,7 @@ test("filtros de productos reinician página y total decreciente se ajusta conse
       await page.getByRole("button",{name:"Guardar cambios",exact:true}).click();
       await expect(page.getByRole("status").filter({hasText:"Producto actualizado"})).toBeVisible();
     }
-    await expect(page.getByText("Página 3 de 3",{exact:true})).toBeVisible();
+    await expect(page.getByText("Página 6 de 6",{exact:true})).toBeVisible();
     await expect(page.getByRole("heading",{name:"Producto122",exact:true})).toBeVisible();
   } finally {
     await prisma.products.updateMany({where:{id:{in:[managementId(4120),managementId(4122)]}},data:{is_active:true}});
@@ -74,11 +74,11 @@ test("filtros de productos reinician página y total decreciente se ajusta conse
 test("crear y modificar un cliente desde página avanzada conserva selección y contexto",async({page})=>{
   await openDirectory(page,"clientes","Cliente");
   await page.getByRole("button",{name:"Página 5",exact:true}).click();
-  await page.getByRole("button",{name:"Página 7",exact:true}).click();
+  await page.getByRole("button",{name:"Página 13",exact:true}).click();
   await page.locator(".management-item").filter({hasText:"Cliente122"}).click();
   await page.getByLabel("Dirección comercial").fill("Dirección actualizada de prueba");
   await page.getByRole("button",{name:"Guardar cambios",exact:true}).click();
-  await expect(page.getByText("Página 7 de 7",{exact:true})).toBeVisible();
+  await expect(page.getByText("Página 13 de 13",{exact:true})).toBeVisible();
   await expect(page.getByLabel("Dirección comercial")).toHaveValue("Dirección actualizada de prueba");
   await page.getByRole("button",{name:"Nuevo cliente",exact:true}).click();
   for(const [label,value] of [["Nombres","ClienteNuevo"],["Apellidos","Prueba"],["RUT",fixtureRut(6000)],["Teléfono","+56912345678"],["Correo","nuevo@example.invalid"],["Dirección comercial","Calle de prueba 123"]]) await page.getByLabel(label,{exact:true}).fill(value);
@@ -147,10 +147,10 @@ test("productos: formularios independientes, archivo reiniciado e imágenes sin 
 test("pedidos: conteos globales, columnas independientes, detalle y transición",async({page})=>{
   await page.goto("/app/pedidos");
   const paid=page.getByRole("region",{name:"Pagado",exact:true});
-  await expect(paid.getByText("Mostrando 1–20 de 123",{exact:true})).toBeVisible();
+  await expect(paid.getByText("Mostrando 1–10 de 123",{exact:true})).toBeVisible();
   await expect(page.getByRole("region",{name:"Listo",exact:true}).locator(".order-card")).toHaveCount(1);
   await paid.getByRole("button",{name:"Página 5",exact:true}).click();
-  await paid.getByRole("button",{name:"Página 7",exact:true}).click();
+  await paid.getByRole("button",{name:"Página 13",exact:true}).click();
   await expect(paid.getByText("Mostrando 121–123 de 123",{exact:true})).toBeVisible();
   await expect(page.getByRole("region",{name:"Listo",exact:true}).locator(".order-card")).toHaveCount(1);
   await search(page,"Buscar pedido","Cliente000 Prueba");
@@ -203,9 +203,9 @@ test("POS recupera cotizaciones posteriores y mantiene importes",async({page})=>
   await page.goto("/app/ventas");
   await page.getByRole("button",{name:"Cotizaciones",exact:true}).click();
   const panel=page.locator(".quotation-panel");
-  await expect(panel.getByText("Mostrando 1–20 de 123",{exact:true})).toBeVisible();
+  await expect(panel.getByText("Mostrando 1–10 de 123",{exact:true})).toBeVisible();
   await panel.getByRole("button",{name:"Página 5",exact:true}).click();
-  await panel.getByRole("button",{name:"Página 7",exact:true}).click();
+  await panel.getByRole("button",{name:"Página 13",exact:true}).click();
   await expect(panel.getByText("Mostrando 121–123 de 123",{exact:true})).toBeVisible();
   const number=await panel.locator("article strong").first().innerText();
   await panel.getByRole("button",{name:"Cargar para vender"}).first().click();

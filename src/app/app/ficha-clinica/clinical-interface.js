@@ -1,5 +1,6 @@
 "use client";
 
+import Pagination from "@/components/internal/pagination";
 import { CLINICAL_TYPES } from "@/config/clinical-forms";
 import ClinicalEncounterPanel from "./clinical-encounter-panel";
 import ClinicalPrescriptionPanel from "./clinical-prescription-panel";
@@ -27,20 +28,16 @@ export default function ClinicalInterface({
     <h2>Pacientes asignados</h2>
     <form onSubmit={e => {
           e.preventDefault();
-          m.searchPatients();
+          m.directory.setFilters({ search: m.search.trim() });
         }}>
-      <label className="field"><span>Buscar nombre o RUT asignado</span><input value={m.search} onChange={e => m.setSearch(e.target.value)} /></label>
+      <label className="field"><span>Buscar nombre o RUT asignado</span><input maxLength={100} value={m.search} onChange={e => m.setSearch(e.target.value)} /></label>
       <button className="app-button app-button--soft">Buscar pacientes</button>
     </form>
+    <Pagination {...m.directory} label="pacientes asignados" above />
     <div className="management-list">
       {m.directory.items.map(p => <button className={`management-item ${m.selected?.patient.id === p.id ? "active" : ""}`} disabled={m.busy} key={p.id} type="button" onClick={() => m.openPatient(p)}><span><strong>{p.firstNames} {p.lastNames}</strong><small>{p.rut}</small></span></button>)}
     </div>
-    {!m.directory.items.length && <p>No hay pacientes en esta búsqueda autorizada.</p>}
-    <div className="clinical-actions">
-      <button disabled={m.directory.page <= 1} onClick={() => m.searchPatients(m.directory.page - 1)}>Anterior</button>
-      <span>{m.directory.page} / {m.directory.totalPages || 1}</span>
-      <button disabled={m.directory.page >= m.directory.totalPages} onClick={() => m.searchPatients(m.directory.page + 1)}>Siguiente</button>
-    </div>
+    {m.directory.status === "ready" && !m.directory.items.length && <p>No hay pacientes en esta búsqueda autorizada.</p>}
   </aside>
   <main className="clinical-workspace">
     {!m.selected ? <section className="app-card empty-module">
@@ -72,11 +69,7 @@ export default function ClinicalInterface({
         {m.history.encounters.map(e => <button key={e.id} type="button" className="management-item" disabled={m.busy} onClick={() => m.openEncounter(e.id)}><span><strong>{e.encounterDate ?? "Fecha clínica no consignada"} · {CLINICAL_TYPES[e.type]}</strong><small>{e.professional.firstName} {e.professional.lastName} · {e.status === "DRAFT" ? "Borrador" : "Finalizada"} · Ficha {e.recordNumber ?? "histórica"}</small></span></button>)}
       </div>
       {!m.history.encounters.length && <p>Sin atenciones registradas.</p>}
-      <div className="clinical-actions">
-        <button disabled={m.history.page <= 1 || m.busy} onClick={() => m.historyPage(m.history.page - 1)}>Historial anterior</button>
-        <span>Página {m.history.page} / {m.history.totalPages || 1}</span>
-        <button disabled={m.history.page >= m.history.totalPages || m.busy} onClick={() => m.historyPage(m.history.page + 1)}>Historial siguiente</button>
-      </div>
+      <Pagination {...m.history} items={m.history.encounters} label="atenciones" setPage={m.historyPage} disabled={m.busy} status="ready" />
       </details>
     </section>
  <ClinicalEncounterPanel model={m} /><details className="app-card clinical-section">

@@ -10,7 +10,7 @@ export async function GET(request, { params }) {
     const { patientId } = await params;
     const query = new URL(request.url).searchParams;
     const history = await getPatientClinicalHistory(patientId, actor, {
-      page: query.get("page") ?? 1, branchId: query.get("branchId"),
+      page: query.get("page") ?? 1, pageSize: query.get("pageSize") ?? 20, branchId: query.get("branchId"),
     });
 
     return createSuccessResponse(history);

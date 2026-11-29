@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { readResponse, useInternalActor } from "@/components/internal/internal-shell";
+import usePaginatedResource from "@/components/internal/use-paginated-resource";
+import { resourceUrl, ADMIN_LIST_PAGE_SIZE } from "@/utils/pagination";
 import { clinicalDateToday, emptyClinicalFormData } from "@/config/clinical-forms";
 import { EMPTY_ENCOUNTER, EMPTY_RECORD, EMPTY_PRESCRIPTION, formsMatch, medicalRecordForm, prescriptionForm, prescriptionPayload } from "./clinical-form-model";
 import { officialFormForEditing, officialFormPayload } from "./official-form-fields";
@@ -18,6 +20,9 @@ const edit = e => ({
   encounterDate: e.encounterDate ?? "",
   formData: officialFormForEditing(e.formData)
 });
+function clinicalHistoryUrl(patientId, page = 1) {
+  return resourceUrl(`/api/patients/${patientId}/clinical-history`, {}, page, ADMIN_LIST_PAGE_SIZE);
+}
 async function api(url, body, method = "GET", key) {
   return readResponse(await fetch(url, {
     method,
@@ -37,11 +42,8 @@ async function api(url, body, method = "GET", key) {
 }
 export default function ClinicalRecordPage() {
   const actor = useInternalActor();
-  const [directory, setDirectory] = useState({
-    items: [],
-    page: 1,
-    totalPages: 0
-  });
+  const canRead = Boolean(actor?.permissions.includes("medical_records.read_assigned"));
+  const directory = usePaginatedResource("/api/clinical-encounters/patients", { enabled: canRead });
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState(null),
     [appointments, setAppointments] = useState([]),
@@ -68,11 +70,10 @@ export default function ClinicalRecordPage() {
       reason: "",
       content: ""
     });
-  const [status, setStatus] = useState("loading"),
+  const [status, setStatus] = useState("ready"),
     [notice, setNotice] = useState(null);
   const operation = useRef(false),
     load = useRef(0),
-    directoryLoad = useRef(0),
     startup = useRef(null),
     createKey = useRef(null),
     addendumKey = useRef(null);
@@ -109,43 +110,14 @@ export default function ClinicalRecordPage() {
     };
   }, [hasUnsavedChanges]);
   useEffect(() => {
-    if (!actor?.permissions.includes("medical_records.read_assigned")) return;
+    if (!canRead) return;
     let cancelled = false;
-    api("/api/clinical-encounters/patients").then(d => {
-      if (!cancelled) {
-        setDirectory(d);
-        setStatus("ready");
-        const requested = new URLSearchParams(window.location.search).get("appointmentId");
-        if (requested) api(`/api/appointments/${requested}`).then(a => startup.current?.(a.patient, requested)).catch(e => setNotice({
-          kind: "error",
-          text: e.message
-        }));
-      }
-    }).catch(e => {
-      if (!cancelled) {
-        setNotice({
-          kind: "error",
-          text: e.message
-        });
-        setStatus("ready");
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [actor]);
-  async function searchPatients(page = 1) {
-    const token = ++directoryLoad.current;
-    try {
-      const d = await api(`/api/clinical-encounters/patients?search=${encodeURIComponent(search)}&page=${page}`);
-      if (token === directoryLoad.current) setDirectory(d);
-    } catch (e) {
-      setNotice({
-        kind: "error",
-        text: e.message
-      });
-    }
-  }
+    const requested = new URLSearchParams(window.location.search).get("appointmentId");
+    if (requested) api(`/api/appointments/${requested}`)
+      .then((appointment) => { if (!cancelled) startup.current?.(appointment.patient, requested); })
+      .catch((error) => { if (!cancelled) setNotice({ kind: "error", text: error.message }); });
+    return () => { cancelled = true; };
+  }, [canRead]);
   function acceptEncounter(e, rx = prescriptions) {
     setEncounter(e);
     const f = e ? edit(e) : blank();
@@ -166,7 +138,7 @@ export default function ClinicalRecordPage() {
     setStatus("loading-detail");
     setNotice(null);
     try {
-      const [context, med, h, rx] = await Promise.all([api(`/api/clinical-encounters/patients?patientId=${patient.id}`), api(`/api/patients/${patient.id}/medical-record`), api(`/api/patients/${patient.id}/clinical-history`), api(`/api/prescriptions?patientId=${patient.id}`)]);
+      const [context, med, h, rx] = await Promise.all([api(`/api/clinical-encounters/patients?patientId=${patient.id}`), api(`/api/patients/${patient.id}/medical-record`), api(clinicalHistoryUrl(patient.id)), api(`/api/prescriptions?patientId=${patient.id}`)]);
       if (token !== load.current) return;
       setSelected({
         patient: context.patient,
@@ -205,11 +177,11 @@ export default function ClinicalRecordPage() {
     }, "Ficha recuperada.");
   }
   async function refreshHistory() {
-    setHistory(await api(`/api/patients/${selected.patient.id}/clinical-history?page=${history.page}`));
+    setHistory(await api(clinicalHistoryUrl(selected.patient.id, history.page)));
   }
   async function historyPage(page) {
     if (busy) return;
-    await perform(async () => setHistory(await api(`/api/patients/${selected.patient.id}/clinical-history?page=${page}`)), "Historial actualizado.");
+    await perform(async () => setHistory(await api(clinicalHistoryUrl(selected.patient.id, page))), "Historial actualizado.");
   }
   async function perform(action, success) {
     if (operation.current) return;
@@ -346,7 +318,6 @@ export default function ClinicalRecordPage() {
     directory,
     search,
     setSearch,
-    searchPatients,
     openPatient,
     selected,
     appointments,

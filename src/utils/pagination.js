@@ -1,4 +1,5 @@
 export const INTERNAL_PAGE_SIZE = 20;
+export const ADMIN_LIST_PAGE_SIZE = 10;
 
 export function paginationReducer(state, action) {
   switch (action.type) {

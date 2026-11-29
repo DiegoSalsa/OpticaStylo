@@ -5,6 +5,8 @@ import {
   readResponse,
   useInternalActor,
 } from "@/components/internal/internal-shell";
+import Pagination from "@/components/internal/pagination";
+import { ADMIN_LIST_PAGE_SIZE } from "@/utils/pagination";
 import Icon from "@/components/ui/icon";
 import CustomerReport from "@/components/customers/customer-report";
 import "@/components/customers/commercial-profile.css";
@@ -68,6 +70,44 @@ function exportCsv(data) {
   link.download = `reporte-ventas-${data.filters.from}-${data.filters.to}.csv`;
   link.click();
   URL.revokeObjectURL(url);
+}
+
+function ReportProducts({ products }) {
+  const [page, setPage] = useState(1);
+  const offset = (page - 1) * ADMIN_LIST_PAGE_SIZE;
+  const items = products.slice(offset, offset + ADMIN_LIST_PAGE_SIZE);
+  return (
+    <article className="app-card report-card">
+      <h2>Productos vendidos</h2>
+      <table className="report-table">
+        <thead>
+          <tr>
+            <th>Producto</th>
+            <th>Unidades</th>
+            <th>Bruto</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((item) => (
+            <tr key={item.productId}>
+              <td>
+                {item.productName}
+                <br />
+                <small>{item.productSku}</small>
+              </td>
+              <td>{item.units}</td>
+              <td>{money.format(item.grossCents)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {products.length > ADMIN_LIST_PAGE_SIZE && (
+        <Pagination items={items} label="productos vendidos" page={page}
+          pageSize={ADMIN_LIST_PAGE_SIZE} setPage={setPage} status="ready"
+          total={products.length} totalPages={Math.ceil(products.length / ADMIN_LIST_PAGE_SIZE)} />
+      )}
+    </article>
+  );
 }
 
 export default function ReportsPage() {
@@ -317,31 +357,7 @@ export default function ReportsPage() {
                   </tbody>
                 </table>
               </article>
-              <article className="app-card report-card">
-                <h2>Productos vendidos</h2>
-                <table className="report-table">
-                  <thead>
-                    <tr>
-                      <th>Producto</th>
-                      <th>Unidades</th>
-                      <th>Bruto</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.products.map((item) => (
-                      <tr key={item.productId}>
-                        <td>
-                          {item.productName}
-                          <br />
-                          <small>{item.productSku}</small>
-                        </td>
-                        <td>{item.units}</td>
-                        <td>{money.format(item.grossCents)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </article>
+              <ReportProducts products={data.products} />
             </section>
             <p className="inline-success report-note">
               El reporte resume ventas y recaudación; no calcula existencias ni

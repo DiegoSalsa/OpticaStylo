@@ -199,8 +199,31 @@ export async function transferInventory(input, actor, requestKey) {
   });
 }
 
-export async function inventoryOverview(branchId, search, page) {
-  const where = { ...(search ? { OR: [{ name: { contains: search, mode: "insensitive" } }, { sku: { contains: search, mode: "insensitive" } }] } : {}) };
-  const [products, total] = await prisma.$transaction([prisma.products.findMany({ where, include: { inventory_stocks: { where: branchId ? { branch_id: branchId } : {}, include: { branches: true } } }, orderBy: { sku: "asc" }, take: 30, skip: (page - 1) * 30 }), prisma.products.count({ where })]);
-  return { page, total, totalPages: Math.ceil(total / 30), items: products.map((p) => ({ id: p.id, sku: p.sku, name: p.name, mode: p.inventory_mode, ...mapStock(branchId ? p.inventory_stocks[0] : null), locations: p.inventory_stocks.map((row) => ({ branchId: row.branch_id, branchName: row.branches.name, ...mapStock(row) })) })) };
+export async function inventoryOverview(branchId, search, { page: requestedPage, pageSize }) {
+  const where = search ? { OR: [
+    { name: { contains: search, mode: "insensitive" } },
+    { sku: { contains: search, mode: "insensitive" } },
+  ] } : {};
+
+  return prisma.$transaction(async (client) => {
+    const total = await client.products.count({ where });
+    const totalPages = Math.ceil(total / pageSize);
+    const page = Math.min(requestedPage, Math.max(1, totalPages));
+    const products = await client.products.findMany({
+      where,
+      include: { inventory_stocks: { where: branchId ? { branch_id: branchId } : {}, include: { branches: true } } },
+      orderBy: { sku: "asc" },
+      take: pageSize,
+      skip: (page - 1) * pageSize,
+    });
+    const items = products.map((product) => ({
+      id: product.id,
+      sku: product.sku,
+      name: product.name,
+      mode: product.inventory_mode,
+      ...mapStock(branchId ? product.inventory_stocks[0] : null),
+      locations: product.inventory_stocks.map((row) => ({ branchId: row.branch_id, branchName: row.branches.name, ...mapStock(row) })),
+    }));
+    return { items, page, pageSize, total, totalPages };
+  }, { isolationLevel: "RepeatableRead" });
 }

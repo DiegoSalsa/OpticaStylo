@@ -22,16 +22,15 @@ export async function getInventory(query, actor) {
   }
   const branchId = consolidated ? null : inventoryId(query.get("branchId"));
   if (branchId) await inventoryBranchAccess(actor, branchId);
-  const page = Number(query.get("page") ?? 1);
-  if (!Number.isSafeInteger(page) || page < 1) inventoryError("INVALID_INVENTORY_DATA", "La página no es válida.", 400);
+  const pagination = inventoryPage(query, 30);
   const search = (query.get("search") ?? "").trim();
   if (search.length > 100) inventoryError("INVALID_INVENTORY_DATA", "La búsqueda supera 100 caracteres.", 400);
   await expireInventoryReservations();
-  return inventoryOverview(branchId, search, page);
+  return inventoryOverview(branchId, search, pagination);
 }
-function inventoryPage(query) {
+function inventoryPage(query, defaultSize = INTERNAL_PAGE_SIZE) {
   const page = Number(query.get("page") ?? 1);
-  const pageSize = Number(query.get("pageSize") ?? INTERNAL_PAGE_SIZE);
+  const pageSize = Number(query.get("pageSize") ?? defaultSize);
   if (!Number.isSafeInteger(page) || page < 1 || page > 1_000_000) {
     inventoryError("INVALID_INVENTORY_DATA", "La página no es válida.", 400);
   }

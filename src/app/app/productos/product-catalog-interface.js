@@ -89,6 +89,7 @@ export default function ProductCatalogInterface({ model }) {
             <label className="field"><span>Categoría del listado</span><select value={list.filters.category ?? ""} onChange={(event) => list.setFilters({ category: event.target.value })}><option value="">Todas</option>{CATEGORIES.map(([code,label]) => <option value={code} key={code}>{label}</option>)}</select></label>
             <label className="field"><span>Estado del listado</span><select value={list.filters.isActive ?? ""} onChange={(event) => list.setFilters({ isActive: event.target.value })}><option value="">Todos</option><option value="true">Activos</option><option value="false">Inactivos</option></select></label>
           </div>
+          <Pagination {...list} label="productos" above />
           {list.status === "loading" ? (
             <p className="directory-state">Cargando productos…</p>
           ) : list.status === "error" ? null : !items.length ? (
@@ -138,7 +139,6 @@ export default function ProductCatalogInterface({ model }) {
               ))}
             </div>
           )}
-          <Pagination {...list} label="productos" />
         </section>
         <section className="app-card management-editor">
           {!selectedId && !canManage ? (
