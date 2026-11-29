@@ -1,10 +1,181 @@
-.inventory-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 1rem; margin-bottom: 1rem; }
-.inventory-toolbar form { display: flex; align-items: end; gap: .5rem; }
-.inventory-table { min-width: 0; margin-block: 1rem; }
-.app-card.inventory-table { padding: clamp(0.65rem, 2vw, 1.2rem); }
-.inventory-table .editor-actions { flex-wrap: wrap; }
-.inventory-table table { width: 100%; border-collapse: collapse; text-align: left; font-size: .85rem; }
-.inventory-table th, .inventory-table td { padding: .8rem .5rem; border-bottom: 1px solid var(--color-border); vertical-align: top; }
-.inventory-table small { display: block; font-weight: normal; overflow-wrap: anywhere; }
-.inventory-table caption { text-align: left; padding-block: .75rem; font-weight: 600; }
-@media (max-width: 600px) { .inventory-toolbar, .inventory-toolbar form { display: grid; width: 100%; } }
+.inventory-toolbar,
+.inventory-panel {
+  margin-block: 1rem;
+  min-width: 0;
+  padding: clamp(.85rem, 2vw, 1.25rem);
+}
+
+.inventory-toolbar {
+  align-items: end;
+  display: grid;
+  gap: .85rem;
+  grid-template-columns: minmax(12rem, 1fr) minmax(13rem, 1.35fr) auto;
+}
+
+.inventory-toolbar form,
+.inventory-history-search {
+  align-items: end;
+  display: grid;
+  gap: .5rem;
+  grid-template-columns: minmax(0, 1fr) auto;
+  min-width: 0;
+}
+
+.inventory-toolbar .field,
+.inventory-history-search .field {
+  margin: 0;
+  min-width: 0;
+}
+
+.inventory-toolbar .app-button,
+.inventory-history-search .app-button {
+  min-height: 46px;
+}
+
+.inventory-refresh {
+  justify-self: end;
+}
+
+.inventory-panel h2,
+.inventory-stock h2 {
+  color: var(--color-text);
+  font-size: 1.1rem;
+  margin: 0 0 .85rem;
+}
+
+.inventory-history-search,
+.inventory-import > .field {
+  margin-bottom: .85rem;
+}
+
+.inventory-transfer {
+  align-items: center;
+  border-top: 1px solid var(--color-border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem 1rem;
+  justify-content: space-between;
+  padding-block: .65rem;
+}
+
+.inventory-transfer p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.inventory-table {
+  margin-block: 1rem;
+  min-width: 0;
+}
+
+.app-card.inventory-table {
+  padding: clamp(.85rem, 2vw, 1.25rem);
+}
+
+.inventory-table table {
+  border-collapse: collapse;
+  font-size: .85rem;
+  text-align: left;
+  width: 100%;
+}
+
+.inventory-table th,
+.inventory-table td {
+  border-bottom: 1px solid var(--color-border);
+  padding: .72rem .6rem;
+  vertical-align: middle;
+}
+
+.inventory-table thead th {
+  background: #edf5f2;
+  color: #24483e;
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+.inventory-table small {
+  color: var(--color-text-soft);
+  display: block;
+  font-weight: 400;
+  margin-top: .16rem;
+  overflow-wrap: anywhere;
+}
+
+.inventory-stock table {
+  min-width: 42rem;
+}
+
+.inventory-stock table.inventory-stock-consolidated {
+  min-width: 29rem;
+}
+
+.inventory-stock tbody th {
+  min-width: 10rem;
+  overflow-wrap: anywhere;
+  width: 43%;
+}
+
+.inventory-status {
+  background: #eef1f0;
+  border-radius: 999px;
+  color: #3c534d;
+  display: inline-block;
+  font-size: .75rem;
+  font-weight: 700;
+  line-height: 1.32;
+  padding: .3rem .58rem;
+}
+
+.inventory-status[data-tone="available"] { background: #dff3ea; color: #155844; }
+.inventory-status[data-tone="pending"] { background: #fff1d9; color: #754817; }
+.inventory-status[data-tone="empty"] { background: #fce9e7; color: #8c342c; }
+.inventory-status[data-tone="order"] { background: #e6eff9; color: #244f78; }
+
+.inventory-movement {
+  font-size: .76rem;
+  min-height: 40px;
+  white-space: nowrap;
+}
+
+.inventory-stock-locations {
+  display: grid;
+  gap: .5rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.inventory-stock-locations li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .15rem .65rem;
+}
+
+@media (max-width: 1100px) {
+  .inventory-toolbar {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  }
+
+  .inventory-refresh {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+}
+
+@media (max-width: 640px) {
+  .inventory-toolbar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .inventory-refresh {
+    justify-self: stretch;
+  }
+
+  .inventory-history-search {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .inventory-stock tbody th {
+    width: 11rem;
+  }
+}

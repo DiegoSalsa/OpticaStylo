@@ -16,7 +16,7 @@ export function InventoryTransfers({ branchId, busy, canWrite, onUpdate, revisio
     initialFilters: { branchId }, reloadKey: revision,
   });
   return (
-    <section aria-labelledby="inventory-transfers" className="app-card">
+    <section aria-labelledby="inventory-transfers" className="app-card inventory-panel">
       <h2 id="inventory-transfers">Transferencias</h2>
       <label className="field">
         <span>Estado del traspaso</span>
@@ -29,7 +29,7 @@ export function InventoryTransfers({ branchId, busy, canWrite, onUpdate, revisio
       {list.items.map((transfer) => {
         const incoming = transfer.destination_id === branchId;
         return (
-          <article key={transfer.id}>
+          <article className="inventory-transfer" key={transfer.id}>
             <p>{transfer.products.name} · {transfer.quantity} unidades · {transfer.source.name} → {transfer.destination.name} · {transferStatuses[transfer.status]}</p>
             {canWrite && transfer.status === "DISPATCHED" && (
               <button className="app-button" disabled={busy} onClick={() => onUpdate(transfer.id, incoming ? "RECEIVE" : "CANCEL")} type="button">
@@ -104,9 +104,9 @@ export function InventoryHistory({ branchId, kinds, revision }) {
   }
 
   return (
-    <section aria-labelledby="inventory-history" className="app-card">
+    <section aria-labelledby="inventory-history" className="app-card inventory-panel">
       <h2 id="inventory-history">Historial de movimientos</h2>
-      <form onSubmit={search}>
+      <form className="inventory-history-search" onSubmit={search}>
         <label className="field">
           <span>Buscar producto en el historial</span>
           <input maxLength={100} onChange={(event) => setQuery(event.target.value)} value={query} />

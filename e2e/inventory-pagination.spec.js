@@ -68,7 +68,7 @@ test("Inventario permite desplazar las columnas con teclado y abrir la acción d
   await expect.poll(() => scroll.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
   await scroll.getByRole("button", { name: /Registrar movimiento/ }).first().click();
   await expect(page.getByRole("heading", { name: /^Movimiento:/ })).toBeVisible();
-  const pagination = page.locator(".inventory-table > .editor-actions");
+  const pagination = pages(page.getByRole("region", { name: "Existencias", exact: true }), "existencias");
   await expect(pagination.getByRole("button", { name: "Siguiente" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });
