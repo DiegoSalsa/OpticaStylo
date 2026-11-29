@@ -8,6 +8,7 @@ export async function GET(request, { params }) {
   return executeApiHandler(async () => {
     const actor = await authenticateRequest(request);
     const { prescriptionId } = await params;
-    return createSuccessResponse(await getExternalPrescription(prescriptionId, actor));
+    const branchId = new URL(request.url).searchParams.get("branchId");
+    return createSuccessResponse(await getExternalPrescription(prescriptionId, actor, { branchId }));
   });
 }

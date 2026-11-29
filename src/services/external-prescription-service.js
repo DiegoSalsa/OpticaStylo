@@ -211,10 +211,12 @@ export async function getExternalPrescriptionList(searchParams, actor, dependenc
 
 export async function getExternalPrescription(id, actor, dependencies = {}) {
   requirePermissions(actor, [PERMISSIONS.SALES_READ]);
-  if(!dependencies.findPrescription&&!await canAccessExternalPrescription(validateExternalPrescriptionId(id),await saleBranchScope(actor)))notFound();
-  const prescription = await (dependencies.findPrescription ?? findExternalPrescriptionById)(
-    validateExternalPrescriptionId(id),
-  );
+  const prescriptionId = validateExternalPrescriptionId(id);
+  if (!dependencies.findPrescription) {
+    const branchId = dependencies.branchId ? await operationBranch(actor, dependencies.branchId) : null;
+    if (!await canAccessExternalPrescription(prescriptionId, await saleBranchScope(actor, branchId))) notFound();
+  }
+  const prescription = await (dependencies.findPrescription ?? findExternalPrescriptionById)(prescriptionId);
   if (!prescription) notFound();
   return prescription;
 }

@@ -575,7 +575,7 @@ export default function PosExperience() {
           return { ...latest, mount: item.mount, quantity: item.quantity };
         })),
         editable && quote.externalPrescription
-          ? fetch(`/api/external-prescriptions/${quote.externalPrescription.id}`, { cache: "no-store" }).then(readResponse)
+          ? fetch(`/api/external-prescriptions/${quote.externalPrescription.id}?${new URLSearchParams(quote.branchId ? { branchId: quote.branchId } : {})}`, { cache: "no-store" }).then(readResponse)
           : null,
       ]);
       if (!initial) clearTicket();
