@@ -194,3 +194,109 @@ test("15 · Pago web sintético mantiene unidades físicas hasta entregar; notif
   assert.equal(await db.inventory_movements.count({where:{sale_id:result.sale.id,kind:"SALE"}}),1);
   assert.equal(await db.sale_payments.count({where:{sale_id:result.sale.id}}),1);
 });
+
+test("16 · Busca por SKU y filtra el stock de la sucursal antes de paginar", async () => {
+  const prefix = "FILTRO-" + randomUUID().toUpperCase();
+  const products = [];
+  for (const [suffix, mode, quantity] of [
+    ["01", "TRACKED", null], ["02", "TRACKED", 0], ["03", "TRACKED", 3],
+    ["04", "TRACKED", 5], ["05", "TRACKED", 10], ["06", "ON_DEMAND", null],
+    ["07", "UNCONFIGURED", null],
+  ]) {
+    const id = randomUUID(), sku = prefix + "-" + suffix;
+    await db.products.create({ data: { id, sku, category: "FRAME", inventory_mode: mode, name: "Armazón " + sku,
+      unit_price_cents: 1000, is_test_data: true, created_by: evaluation.adminId, updated_by: evaluation.adminId } });
+    if (quantity !== null) await value(await move(id, a, "COUNT", quantity));
+    products.push(id);
+  }
+  await order(products[4], 8);
+  await value(await move(products[2], b, "COUNT", 0));
+  const read = async (filters, branchId = a) => value(await http("/api/inventory?" + new URLSearchParams({
+    branchId, search: prefix.toLowerCase(), ...filters,
+  })));
+  assert.deepEqual((await read({ status: "UNCOUNTED" })).items.map((row) => row.id), [products[0]]);
+  assert.deepEqual((await read({ status: "OUT_OF_STOCK" })).items.map((row) => row.id), [products[1]]);
+  assert.deepEqual((await read({ status: "IN_STOCK" })).items.map((row) => row.id), products.slice(2, 5));
+  assert.deepEqual((await read({ status: "OUT_OF_STOCK" }, b)).items.map((row) => row.id), [products[2]]);
+  const low = await read({ status: "LOW_STOCK", lowStockThreshold: 5, page: 2, pageSize: 1 });
+  assert.equal(low.total, 3);
+  assert.equal(low.totalPages, 3);
+  assert.equal(low.items[0].id, products[3]);
+  const lowByReservation = await read({ status: "LOW_STOCK", lowStockThreshold: 2 });
+  assert.deepEqual(lowByReservation.items.map((row) => [row.id, row.onHand, row.available]), [[products[4], 10, 2]]);
+  assert.equal((await read({ productId: products[2] })).items[0].id, products[2]);
+  assert.equal((await http("/api/inventory?branchId=" + a + "&status=LOW_STOCK&lowStockThreshold=0")).status, 400);
+});
+
+test("17 · Una revisión de movimiento o despacho obsoleta no compromete las reservas", async () => {
+  const id = await product([10, 2, null]);
+  const availabilityUrl = (from, to) => "/api/inventory/transfers?" + new URLSearchParams({ branchId: from, destinationId: to, productId: id });
+  const readiness = await value(await http(availabilityUrl(a, b), { cookie: staff }));
+  assert.equal(readiness.source.available, 10);
+  assert.equal(readiness.destinationCounted, true);
+  assert.equal(Object.hasOwn(readiness, "destination"), false);
+  assert.equal((await http(availabilityUrl(b, a), { cookie: staff })).status, 403);
+  assert.equal((await value(await http(availabilityUrl(a, c)))).destinationCounted, false);
+
+  await order(id, 7);
+  const transfer = { branchId: a, destinationId: b, productId: id, quantity: 1, reason: "Revisión de despacho" };
+  assert.equal((await move(id, a, "ENTRY", 2, readiness.source.version)).status, 409);
+  assert.equal((await http("/api/inventory/transfers", { method: "POST",
+    body: { ...transfer, expectedVersion: readiness.source.version } })).status, 409);
+  assert.equal((await http("/api/inventory/transfers", { method: "POST", body: { ...transfer, destinationId: c } })).status, 409);
+
+  const current = await stock(id, a);
+  assert.equal((await move(id, a, "EXIT", 4, current.version)).status, 409);
+  assert.equal((await move(id, a, "ADJUST", 6, current.version)).status, 409);
+  const after = await value(await move(id, a, "EXIT", 3, current.version));
+  assert.equal(after.onHand, 7);
+  assert.equal(after.available, 0);
+  assert.equal(after.reserved, 7);
+  assert.equal((await http("/api/inventory/transfers", { method: "POST", body: transfer })).status, 409);
+});
+
+test("18 · Conteo guiado parcial revisa versiones, rechaza duplicados y confirma cada fila una vez", async () => {
+  const zero = await product([null, 4, 0]), change = await product([10, 5, 0]), omitted = await product([9, 8, 0]);
+  const reserved = await product([10, 3, 0]);
+  await order(reserved, 7);
+  const changeVersion = (await stock(change, a)).version;
+  const counts = [{ productId: zero, quantity: 0, expectedVersion: null }, { productId: change, quantity: 12, expectedVersion: changeVersion }];
+  const preview = async (entries, branchId = a) => value(await http("/api/inventory/import", { method: "POST", body: { branchId, counts: entries } }));
+  assert.equal((await http("/api/inventory/import", { method: "POST", cookie: staff,
+    body: { branchId: b, counts } })).status, 403);
+  assert.equal((await http("/api/inventory/import", { method: "POST",
+    body: { branchId: a, counts: [counts[0], counts[0]] } })).status, 400);
+  assert.equal((await http("/api/inventory/import", { method: "POST",
+    body: { branchId: a, counts: Array.from({ length: 501 }, () => counts[0]) } })).status, 400);
+  const reservedVersion = (await stock(reserved, a)).version;
+  const incompatible = await preview([{ productId: reserved, quantity: 6, expectedVersion: reservedVersion }]);
+  assert.equal(incompatible.rows[0].errorCode, "INSUFFICIENT_STOCK");
+
+  const reviewed = await preview(counts);
+  assert.deepEqual(reviewed.rows.map((row) => row.error), [null, null]);
+  assert.equal(await stock(zero, a), null);
+  await value(await move(change, a, "ENTRY", 1, changeVersion));
+  const outdated = await preview(counts);
+  assert.equal(outdated.rows[1].errorCode, "STOCK_VERSION_CHANGED");
+  const key = randomUUID();
+  const apply = async (rows, requestKey) => value(await http("/api/inventory/import", {
+    method: "POST", key: requestKey, body: { action: "APPLY", branchId: a, rows, confirm: true, reason: "Conteo guiado sintético" },
+  }));
+
+  const first = await apply(reviewed.rows, key);
+  assert.equal(first.completed, false);
+  assert.deepEqual(first.results.map((row) => row.success), [true, false]);
+  assert.equal(first.results[1].code, "STOCK_VERSION_CHANGED");
+  const replay = await apply(reviewed.rows, key);
+  assert.equal(replay.results[0].stock.repeated, true);
+  assert.equal(await db.inventory_movements.count({ where: { branch_id: a, product_id: zero } }), 1);
+
+  const rechecked = await preview([{ productId: change, quantity: 12, expectedVersion: (await stock(change, a)).version }]);
+  assert.equal((await apply(rechecked.rows, randomUUID())).completed, true);
+  assert.equal((await stock(zero, a)).on_hand, 0);
+  assert.equal((await stock(change, a)).on_hand, 12);
+  assert.equal((await stock(omitted, a)).on_hand, 9);
+  assert.equal((await stock(reserved, a)).reserved, 7);
+  assert.equal((await stock(zero, b)).on_hand, 4);
+  assert.equal((await stock(change, b)).on_hand, 5);
+});

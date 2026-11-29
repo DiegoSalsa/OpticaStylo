@@ -66,8 +66,8 @@ test("Inventario permite desplazar las columnas con teclado y abrir la acción d
   await expect(scroll).toBeFocused();
   await page.keyboard.press("ArrowRight");
   await expect.poll(() => scroll.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
-  await scroll.getByRole("button", { name: /Registrar movimiento/ }).first().click();
-  await expect(page.getByRole("heading", { name: /^Movimiento:/ })).toBeVisible();
+  await scroll.getByRole("button", { name: /Gestionar/ }).first().click();
+  await expect(page.getByRole("heading", { name: /^Gestionar:/ })).toBeVisible();
   const pagination = pages(page.getByRole("region", { name: "Existencias", exact: true }), "existencias");
   await expect(pagination.getByRole("button", { name: "Siguiente" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
@@ -292,6 +292,7 @@ test("Paginación de Inventario reintenta un error y permite recibir y cancelar 
     ["Cancelar y devolver al origen", sample.outbound, "CANCELLED"],
   ]) {
     const action = shipments.getByRole("button", { name: label });
+    page.once("dialog", (dialog) => dialog.accept());
     await action.click();
     await expect(action).toHaveCount(0);
     await expect(shipments.getByText("Página 13 de 13")).toBeVisible();
@@ -353,14 +354,51 @@ test("Paginación de Inventario actualiza el historial después de registrar un 
   await pages(records, "movimientos").getByRole("button", { name: "Siguiente" }).click();
   await expect(pages(records, "movimientos").getByRole("button", { name: "Página 2", exact: true })).toHaveAttribute("aria-current", "page");
 
-  await page.getByRole("textbox", { name: "Buscar producto", exact: true }).fill(sample.historyProduct.sku);
+  await page.getByRole("searchbox", { name: "Buscar producto", exact: true }).fill(sample.historyProduct.sku);
   await page.getByRole("button", { name: "Buscar", exact: true }).click();
-  await page.getByRole("button", { name: "Registrar movimiento de " + sample.historyProduct.sku }).click();
+  await page.getByRole("button", { name: "Gestionar " + sample.historyProduct.sku }).click();
   await page.getByLabel("Cantidad del movimiento").fill("1");
   await page.getByRole("textbox", { name: "Motivo u origen" }).fill("Movimiento registrado desde la interfaz");
-  await page.getByRole("button", { name: "Confirmar movimiento" }).click();
+  await page.getByRole("button", { name: "Revisar movimiento" }).click();
+  await page.getByRole("button", { name: "Confirmar movimiento", exact: true }).click();
 
   await expect(records.getByText("Movimiento registrado desde la interfaz")).toBeVisible();
   await expect(pages(records, "movimientos").getByRole("button", { name: "Página 1", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(records.getByText("Producto seleccionado: " + sample.historyProduct.sku, { exact: false })).toBeVisible();
+});
+
+test("Inventario usa la búsqueda más reciente aunque una respuesta anterior termine después", async ({ page }) => {
+  await login(page);
+  await page.goto("/app/inventario");
+  await chooseBranch(page, sample.main.id);
+  let release, ready;
+  const previous = new Promise((resolve) => { release = resolve; });
+  const requested = new Promise((resolve) => { ready = resolve; });
+  await page.route((url) => url.pathname === "/api/inventory" && url.searchParams.get("search") === sample.historyProduct.sku, async (route) => {
+    const response = await route.fetch();
+    ready();
+    await previous;
+    await route.fulfill({ response }).catch(() => {});
+  });
+
+  const search = page.getByRole("searchbox", { name: "Buscar producto", exact: true });
+  const rows = page.getByRole("table", { name: "Existencias por producto" }).locator("tbody tr");
+  try {
+    await search.fill(sample.historyProduct.sku);
+    await requested;
+    await search.fill(sample.transferProduct.sku);
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText(sample.transferProduct.sku);
+  } finally { release(); }
+  await expect(rows.first()).toContainText(sample.transferProduct.sku);
+  await expect(rows.filter({ hasText: sample.historyProduct.sku })).toHaveCount(0);
+
+  const available = Number(await rows.first().getByRole("cell").nth(2).textContent());
+  const filters = page.getByRole("region", { name: "Filtros de existencias" });
+  await filters.getByRole("combobox", { name: "Estado de existencias" }).selectOption("LOW_STOCK");
+  await filters.getByRole("spinbutton", { name: "Umbral de stock bajo" }).fill(String(available - 1));
+  await expect(page.getByText("Sin productos para esta búsqueda.", { exact: true })).toBeVisible();
+  await filters.getByRole("spinbutton", { name: "Umbral de stock bajo" }).fill(String(available));
+  await expect(rows.first()).toContainText(sample.transferProduct.sku);
+  await expect(rows.first()).toContainText("Stock bajo");
 });

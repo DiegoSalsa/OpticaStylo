@@ -81,7 +81,7 @@ export async function seedInventoryPagination() {
   });
 
   return {
-    main, other, privateBranch, historyProduct, privateProduct, inbound, outbound, unrelated,
+    main, other, privateBranch, historyProduct, transferProduct, privateProduct, inbound, outbound, unrelated,
     movementIds: movements.filter((row) => row.product_id === historyProduct.id).map((row) => row.id).sort().reverse(),
     transferIds: [...completed.map((row) => row.id).sort().reverse(), outbound.id, inbound.id],
   };

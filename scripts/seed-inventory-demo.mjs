@@ -20,7 +20,7 @@ try {
     created_by: evaluation.adminId, updated_by: evaluation.adminId, is_test_data: true,
   } });
   const products = await prisma.products.findMany();
-  const actor = { userId: evaluation.adminId, permissions: ["inventory.manage_all"] };
+  const actor = { userId: evaluation.adminId, permissions: ["inventory.manage_all", "branches.access_all"] };
   for (const product of products) {
     const mode = ["PRESCRIPTION_LENS", "TREATMENT"].includes(product.category) ? "ON_DEMAND" : "TRACKED";
     await prisma.products.update({ where: { id: product.id }, data: { inventory_mode: mode } });
