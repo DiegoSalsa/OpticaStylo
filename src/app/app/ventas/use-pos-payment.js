@@ -56,8 +56,15 @@ export default function usePosPayment({ actor, sale, setSale, customer, cashRegi
       : `Abono confirmado por ${money.format(amount)}. Pagado acumulado: ${money.format(updated.paidCents)}. Saldo: ${money.format(updated.balanceCents)}.`);
 
     const missing = updated.payments.filter((payment) => ids.includes(payment.id) && !payment.receipt);
-    const results = await Promise.allSettled(missing.map((payment) => issueReceipt(updated.id, payment.id, email)));
-    if (results.some((result) => result.status === "rejected")) {
+    let receiptFailed = false;
+    for (const payment of missing) {
+      try {
+        await issueReceipt(updated.id, payment.id, email);
+      } catch {
+        receiptFailed = true;
+      }
+    }
+    if (receiptFailed) {
       setError("El cobro quedó registrado. Reintenta únicamente la emisión de los comprobantes pendientes.");
     }
   }
