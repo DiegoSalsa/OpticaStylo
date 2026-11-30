@@ -18,6 +18,13 @@ export async function schemaSignature(client, includeLegacy = false) {
     FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=${schema} AND c.relkind IN ('r','p') AND c.relname <> '_prisma_migrations' AND (c.relname <> 'schema_migrations' OR ${includeLegacy})
     UNION ALL SELECT 'constraint:'||c.relname||':'||x.conname,pg_get_constraintdef(x.oid,false)||':'||x.condeferrable||':'||x.condeferred
     FROM pg_constraint x JOIN pg_class c ON c.oid=x.conrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=${schema} AND c.relname <> '_prisma_migrations' AND (c.relname <> 'schema_migrations' OR ${includeLegacy})
+      -- PostgreSQL 18 also records ordinary NOT NULL constraints in pg_constraint.
+      -- Column nullability already captures these. Keep any constraint with extra semantics.
+      AND NOT (x.contype='n' AND x.convalidated AND x.conislocal AND x.coninhcount=0
+        AND NOT (x.condeferrable OR x.condeferred OR x.connoinherit)
+        AND COALESCE((to_jsonb(x)->>'conenforced')::boolean,true)
+        AND cardinality(x.conkey)=1
+        AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attnum=x.conkey[1] AND a.attnotnull))
     UNION ALL SELECT 'index:'||c.relname||':'||i.relname,pg_get_indexdef(i.oid)
     FROM pg_index x JOIN pg_class i ON i.oid=x.indexrelid JOIN pg_class c ON c.oid=x.indrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=${schema} AND c.relname <> '_prisma_migrations' AND (c.relname <> 'schema_migrations' OR ${includeLegacy})
     UNION ALL SELECT 'trigger:'||c.relname||':'||t.tgname,pg_get_triggerdef(t.oid,false)||':'||t.tgenabled::text
@@ -36,6 +43,27 @@ export async function schemaSignature(client, includeLegacy = false) {
 export function differences(expected, actual) {
   return [...new Set([...Object.keys(expected),...Object.keys(actual)])].sort().filter(k=>expected[k]!==actual[k]).map(k=>({object:k,kind:!expected[k]?"unexpected":!actual[k]?"missing":"different"}));
 }
+function selectHistory(reference, completed, legacyHistoryMatches) {
+  const alternate = reference.neonHistory;
+  const canonical = { stages: reference.stages };
+  if (!alternate || !legacyHistoryMatches || completed[0]?.checksum !== alternate.baselineChecksum) return canonical;
+
+  const split = reference.stages.findIndex(stage => stage.name === alternate.insertAfter) + 1;
+  if (!split || !alternate.archivedStages.every((stage, index) => {
+    const recorded = completed[split + index];
+    return recorded?.migration_name === stage.name && recorded.checksum === stage.checksum;
+  })) return canonical;
+
+  const baseline = { ...reference.stages[0], checksums: [alternate.baselineChecksum] };
+  const archived = alternate.archivedStages.map(stage => ({
+    name: stage.name, checksums: [stage.checksum], changes: stage.changes,
+  }));
+  return {
+    name: alternate.name,
+    stages: [baseline, ...reference.stages.slice(1, split), ...archived, ...reference.stages.slice(split)],
+  };
+}
+
 export async function auditDatabase(client, reference) {
   const signature = await schemaSignature(client);
   const [{ legacy, modern }] = await client.$queryRaw`SELECT to_regclass('schema_migrations') IS NOT NULL AS legacy,to_regclass('_prisma_migrations') IS NOT NULL AS modern`;
@@ -46,21 +74,33 @@ export async function auditDatabase(client, reference) {
     const actual = Object.fromEntries(Object.entries((await schemaSignature(client,true)).objects).filter(([k])=>k.split(":")[1]==="schema_migrations"));
     if (differences(reference.legacyShape,actual).length) errors.push("LEGACY_LEDGER_SHAPE_MISMATCH");
   }
-  if (historical.length && (historical.length!==reference.legacy.length || historical.some((m,i)=>m.version!==reference.legacy[i]?.version || m.name!==reference.legacy[i]?.name || !reference.legacy[i].checksums.includes(m.checksum.trim())))) errors.push("LEGACY_HISTORY_MISMATCH");
+  const legacyHistoryMatches = historical.length === reference.legacy.length && historical.every((migration, index) => {
+    const expected = reference.legacy[index];
+    return migration.version === expected.version && migration.name === expected.name && expected.checksums.includes(migration.checksum.trim());
+  });
+  if (historical.length && !legacyHistoryMatches) errors.push("LEGACY_HISTORY_MISMATCH");
   const completed = applied.filter(m=>m.finished_at && !m.rolled_back_at);
+  const history = selectHistory(reference, completed, legacyHistoryMatches);
+  const { stages } = history;
   if (!legacy && completed.some(m=>m.migration_name === "20261106010000_legacy_migration_ledger")) errors.push("LEGACY_LEDGER_MISSING");
   if (applied.some(m=>!m.finished_at && !m.rolled_back_at)) errors.push("FAILED_MIGRATION");
-  if (completed.some((m,i)=>m.migration_name!==reference.stages[i]?.name || !reference.stages[i].checksums.includes(m.checksum))) errors.push("PRISMA_HISTORY_MISMATCH");
-  const state = completed.length ? reference.stages[completed.length-1] : reference.stages[0];
+  let appliedCount = 0;
+  for (const migration of completed) {
+    const expected = stages[appliedCount];
+    if (migration.migration_name !== expected?.name || !expected.checksums.includes(migration.checksum)) break;
+    appliedCount++;
+  }
+  if (appliedCount !== completed.length) errors.push("PRISMA_HISTORY_MISMATCH");
+  const state = stages[Math.max(0, appliedCount - 1)];
   const expected = {};
-  for (const stage of reference.stages.slice(0,completed.length || 1)) for(const [k,v] of Object.entries(stage.changes)) { if(v===null) delete expected[k]; else expected[k]=v; }
+  for (const stage of stages.slice(0,appliedCount || 1)) for(const [k,v] of Object.entries(stage.changes)) { if(v===null) delete expected[k]; else expected[k]=v; }
   const drift = differences(expected,signature.objects);
   const empty = Object.keys(signature.objects).length===0 && !historical.length && !completed.length;
   if (!empty && drift.length) errors.push("STRUCTURAL_DRIFT");
   if (!empty && !completed.length && historical.length!==32) errors.push("UNVERIFIED_BASELINE");
   return { status: errors.length?"BLOCKED":empty?"EMPTY":completed.length?"PRISMA_MANAGED":"LEGACY_BASELINE_VERIFIED",
     fingerprint: signature.fingerprint, legacyCount: historical.length, applied: completed.map(m=>m.migration_name),
-    expectedStage: state?.name, pending: reference.stages.slice(completed.length || (empty?0:1)).map(m=>m.name), errors, drift };
+    expectedStage: state?.name, historyVariant: history.name, pending: stages.slice(appliedCount || (empty?0:1)).map(m=>m.name), errors, drift };
 }
 export async function loadReference() {
   const reference=JSON.parse(await readFile(new URL("../../config/migrations-reference.json",import.meta.url),"utf8"));
@@ -68,5 +108,6 @@ export async function loadReference() {
     const source=await readFile(new URL(`../../prisma/migrations/${stage.name}/migration.sql`,import.meta.url),"utf8");
     if(!sqlChecksums(source).some(h=>stage.checksums.includes(h))) throw new Error(`SQL de migración alterado: ${stage.name}`);
   }
+  reference.neonHistory = JSON.parse(await readFile(new URL("../../config/migrations-neon-history.json",import.meta.url),"utf8"));
   return reference;
 }

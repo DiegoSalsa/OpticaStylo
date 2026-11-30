@@ -64,6 +64,10 @@ Revisar el SQL generado por Prisma, ejecutar lint/tests/build y versionar conjun
 
 `postinstall` genera Prisma Client. `vercel.json` valida el schema y compila Next.js; no ejecuta DDL en Preview ni Production. Las migraciones de producción se aplican como paso operativo explícito con `npm run db:migrate`. `DATABASE_URL` es la única fuente de credenciales. La URL debe incluir los parámetros TLS/pooling requeridos por el proveedor PostgreSQL; ninguna variable de servidor se expone al navegador.
 
+La base Neon de producción conserva dos migraciones históricas de imágenes Romano y la tabla de ejemplo de Neon. `config/migrations-neon-history.json` registra las sumas de esas migraciones, su commit de origen y los objetos verificados mediante un replay aislado. También registra la suma que Neon conserva para el baseline original. La auditoría solo acepta ese historial cuando coinciden el registro legado completo, la secuencia de Prisma y todas las firmas del esquema. Los registros originales se conservan.
+
+En PostgreSQL 18, la auditoría toma la nulabilidad ordinaria desde la columna. Las restricciones adicionales, como un `NOT NULL NOT VALID`, siguen apareciendo como diferencias.
+
 ## Universidad
 
 El workflow usa Node 22 y npm 11.6.2, instala dependencias, genera y valida Prisma Client, ejecuta lint y tests y llama a `scripts/deploy-university.sh`. El script prepara una release aislada, instala el entorno privado, verifica la base con una consulta Prisma, compila, ejecuta `prisma migrate deploy`, conmuta el symlink, recarga PM2 y consulta `http://127.0.0.1:3000/api/health`.

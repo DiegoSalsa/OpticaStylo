@@ -1,0 +1,27 @@
+{
+  "name": "neon-production-romano",
+  "baselineChecksum": "c1ef62a000eb8abcadd30e539434dd31542f690b07f2b824a9470c55a38340b0",
+  "insertAfter": "20260924000000_customer_patient_link_otp",
+  "archivedSource": "bcb8a72d9777e9a327fe29baa46e7e416bda1067",
+  "archivedStages": [
+    {
+      "name": "20261022000000_product_image_provenance",
+      "checksum": "b60390d8022b40285578160752897d4301b9a2a8bbf75ac4ba5ac27de5199fcc",
+      "changes": {}
+    },
+    {
+      "name": "20261023000000_allow_user_published_pending_rights",
+      "checksum": "f915883c495704cf4e19eb1a038a3a47bd1909030b6ae790e1a90cee74b82f4f",
+      "changes": {
+        "constraint:playing_with_neon:playing_with_neon_pkey": "7f44b50def1f6d980a6bbbcae590b40b77a95797d0021ae86a7b3324f65e9cd1",
+        "constraint:product_images:product_images_import_provenance": "81913efe3d1bd768f28a345e85b89b86eead7e1078e410823047ce2c6a554f99",
+        "index:playing_with_neon:playing_with_neon_pkey": "6ab0a2bed53b88dce49af1106ead715d129f351f4696b7a74c87f5fd41de8f9c",
+        "index:product_images:product_images_import_key_key": "401dd7605d9acc6610afeed06a0ad1b493085a298feb39d0ecddf682990255d6",
+        "index:product_images:product_images_product_hash_index": "4f8bd9bf70334eba83a6df4fe289fe8cf72a9d49d612469ba8cda799afeb2165",
+        "sequence:playing_with_neon_id_seq": "6d7848e07534672811f0a5821fa82b455678c258e5927aef48b3391e169883d1",
+        "table:playing_with_neon": "17b2b3af22e0794a988fc66b042ca67d038fe455385a92018c5c3ffc38bd1190",
+        "table:product_images": "bbfd2148cb6a0ee1c5690c5d60e23b6a9f8d11e92e7f625d91810d46e8a796a0"
+      }
+    }
+  ]
+}
