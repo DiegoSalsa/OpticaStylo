@@ -72,7 +72,7 @@ export default function PosCatalogPanel({ model }) {
             disabled={!canEdit || !model.branchId}
             maxLength={80}
             autoComplete="off"
-            placeholder="Escanear SKU"
+            placeholder="SKU"
             ref={scannerRef}
           />
           <button
