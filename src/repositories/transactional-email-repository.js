@@ -5,6 +5,8 @@ import { OTP_EMAIL_TEMPLATE_CODES } from "../integrations/email/transactional-em
 import { CUSTOMER_PATIENT_OTP_MAX_ATTEMPTS } from "../utils/customer-patient-otp.js";
 import { PASSWORD_RESET_MAX_ATTEMPTS } from "./store-password-reset-repository.js";
 import { PROFESSIONAL_APPOINTMENT_EMAIL, professionalAppointmentEmailEligibility } from "./appointment-email-repository.js";
+import { QUOTATION_EMAIL } from "../utils/quotation-data.js";
+import { retryTransaction } from "../db/retry-transaction.js";
 
 const FINAL_STATUSES = new Set(["SENT", "TEST_SENT", "SIMULATED", "DEAD_LETTER", "DELIVERED", "BOUNCED", "COMPLAINED", "SUPPRESSED"]);
 const WEBHOOK_STATUSES = Object.freeze({
@@ -34,11 +36,12 @@ function numberOrNull(value) {
   return Number.isSafeInteger(number) ? number : null;
 }
 
-export function mapEmail(row, { includeOtpCode = false } = {}) {
+export function mapEmail(row, { includeOtpCode = false, includePdf = false } = {}) {
   if (!row) return null;
   const receipt = row.sale_receipts;
   const receiptPayload = receipt?.payload ?? {};
   const payload = sanitizeTransactionalEmailPayload(row.template_code, row.payload, row.status);
+  if (row.template_code === QUOTATION_EMAIL && !includePdf) delete payload.pdfBase64;
   // Ocultar el OTP de respuestas administrativas; solo el worker que envía el correo puede leerlo.
   if (OTP_EMAIL_TEMPLATE_CODES.includes(row.template_code) && !includeOtpCode) {
     delete payload.code;
@@ -71,6 +74,57 @@ export function mapEmail(row, { includeOtpCode = false } = {}) {
     skipReason: row.skip_reason, status: row.status,
     templateCode: row.template_code, updatedAt: row.updated_at,
   };
+}
+
+export async function enqueueQuotationEmail({ deduplicationKey, payload, recipientEmail, saleId }) {
+  await prisma.transactional_email_outbox.createMany({
+    data: {
+      deduplication_key: deduplicationKey,
+      payload,
+      recipient_email: recipientEmail,
+      sale_id: saleId,
+      template_code: QUOTATION_EMAIL,
+    },
+    skipDuplicates: true,
+  });
+  return mapEmail(await prisma.transactional_email_outbox.findUniqueOrThrow({ where: { deduplication_key: deduplicationKey } }));
+}
+
+export async function listQuotationEmails(saleId) {
+  const rows = await prisma.transactional_email_outbox.findMany({
+    where: { sale_id: saleId, template_code: QUOTATION_EMAIL },
+    orderBy: [{ created_at: "desc" }, { id: "desc" }],
+    take: 10,
+  });
+  return rows.map((row) => mapEmail(row));
+}
+
+async function quotationEmailEligibility(database, email, now) {
+  const sale = email.saleId && await database.sales.findUnique({
+    select: { status: true, updated_at: true, quotation_valid_until: true, discount_cents: true, discount_authorized_by: true },
+    where: { id: email.saleId },
+  });
+  if (!sale || sale.status !== "QUOTATION" || Date.parse(email.payload?.version) !== sale.updated_at.getTime()) {
+    return { eligible: false, reason: "QUOTATION_VERSION_CHANGED" };
+  }
+  if (sale.quotation_valid_until && sale.quotation_valid_until <= now) return { eligible: false, reason: "QUOTATION_EXPIRED" };
+  if (Number(sale.discount_cents) > 0 && !sale.discount_authorized_by) return { eligible: false, reason: "QUOTATION_APPROVAL_REQUIRED" };
+  return { eligible: true, reason: null };
+}
+
+export async function renewQuotationEmailClaim(email, workerId, lockSeconds) {
+  return retryTransaction(prisma, async (client) => {
+    await client.$queryRaw`SELECT id FROM sales WHERE id = ${email.saleId}::uuid FOR UPDATE`;
+    const now = new Date();
+    const eligibility = await quotationEmailEligibility(client, email, now);
+    if (!eligibility.eligible) return eligibility;
+    const expiresAt = new Date(now.getTime() + lockSeconds * 1000);
+    const result = await client.transactional_email_outbox.updateMany({
+      where: { id: email.id, locked_by: workerId, lock_expires_at: { gt: now }, status: "PROCESSING" },
+      data: { lock_expires_at: expiresAt },
+    });
+    return { ...eligibility, expiresAt: result.count ? expiresAt : null };
+  }, { isolationLevel: "Serializable" });
 }
 
 async function transition(client, email, toStatus, reasonCode, errorCode = null, actorId = null) {
@@ -148,7 +202,7 @@ export async function claimTransactionalEmailBatch({ createdSince = null, delive
       });
       await updateReceiptStatus(client, current.receipt_id, "PROCESSING");
       await transition(client, { ...email, attempt_count: current.attempt_count }, "PROCESSING", "WORKER_CLAIMED");
-      claimed.push(mapEmail(current, { includeOtpCode: true }));
+      claimed.push(mapEmail(current, { includeOtpCode: true, includePdf: true }));
     }
     return { emails: claimed, recoveredCount };
   // Usar aislamiento serializable para reducir conflictos entre operaciones concurrentes
@@ -250,6 +304,7 @@ export async function suppressTransactionalEmail(emailId, workerId, reasonCode) 
 export async function getTransactionalEmailEligibility(email, dependencies = {}) {
   const database = dependencies.client ?? prisma;
   const now = dependencies.now?.() ?? new Date();
+  if (email.templateCode === QUOTATION_EMAIL) return quotationEmailEligibility(database, email, now);
   if (email.templateCode === "CUSTOMER_PASSWORD_RESET") {
     const challengeId = email.payload?.challengeId;
     const hasCode = typeof email.payload?.encryptedCode === "string"
@@ -312,7 +367,7 @@ export async function findRecipientSuppression(emailId, recipientEmail) {
       status: { in: ["BOUNCED", "COMPLAINED", "SUPPRESSED"] },
       OR: [
         { skip_reason: null },
-        { skip_reason: { notIn: ["OTP_CHALLENGE_INVALID"], not: { startsWith: "APPOINTMENT_" } } },
+        { AND: [{ skip_reason: { notIn: ["OTP_CHALLENGE_INVALID"], not: { startsWith: "APPOINTMENT_" } } }, { skip_reason: { not: { startsWith: "QUOTATION_" } } }] },
       ],
     },
   }))?.status ?? null;

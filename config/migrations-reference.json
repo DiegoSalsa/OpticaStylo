@@ -1365,6 +1365,17 @@
         "788fb8e77fb6e3f953f9b778d0981a7b229525f7b16a8684ad210df885d8ac6e"
       ],
       "changes": {}
+    },
+    {
+      "name": "20261130000000_quotation_email",
+      "checksums": [
+        "7ee53a03a6f6f587c4e3b8e90864862612a3b57bc6c145e2014358760c4ae944",
+        "6c5bc01062f79884b22dde72e0b7332f6dd96107244070770360967be63cde21"
+      ],
+      "changes": {
+        "constraint:transactional_email_outbox:transactional_email_template": "1e1088bc2f89c7a47eb61d92fba3fb552684ec6387cd091cbf0f24ef6fc7646c",
+        "index:transactional_email_outbox:transactional_email_quotation_recent": "ce631c5cafb0a741cc54ff645a57d5591c69e11c768f0915fe5dd19ad0e71649"
+      }
     }
   ],
   "legacyShape": {

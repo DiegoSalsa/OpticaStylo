@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { verifyPassword } from "../auth/password.js";
 import { PERMISSIONS } from "../auth/permissions.js";
 import { assertSaleBranch, saleBranchScope } from "../auth/sale-branch-access.js";
@@ -22,7 +23,11 @@ import {
   updateSaleDraft as updateSaleDraftRepository,
 } from "../repositories/sale-repository.js";
 import { findUserForPermissionAuthorization } from "../repositories/user-repository.js";
+import { enqueueQuotationEmail, listQuotationEmails } from "../repositories/transactional-email-repository.js";
+import { getTransactionalEmailDiagnostic } from "../config/transactional-email.js";
 import { AppError } from "../utils/app-error.js";
+import { quotationDocumentData, quotationState } from "../utils/quotation-data.js";
+import { createQuotationPdf } from "../utils/quotation-pdf.js";
 import { expireInventoryReservations, inventoryBranchAccess } from "../repositories/inventory-repository.js";
 import {
   validateReceiptInput,
@@ -68,6 +73,8 @@ const REPOSITORY_ERRORS = Object.freeze({
   SALE_NOT_FOUND: ["SALE_NOT_FOUND", "No se encontró la venta.", 404],
   SALE_NOT_PAYABLE: ["SALE_NOT_PAYABLE", "Solo una venta pendiente puede recibir abonos.", 409],
   SALE_PRICE_CHANGED: ["SALE_PRICE_CHANGED", "Los precios cambiaron. Revisa el total actualizado antes de continuar.", 409],
+  QUOTATION_NOT_EMAILABLE: ["QUOTATION_NOT_EMAILABLE", "Solo las cotizaciones vigentes pueden enviarse por correo.", 409],
+  QUOTATION_EMAIL_PROCESSING: ["QUOTATION_EMAIL_PROCESSING", "Se está enviando la cotización. Intenta realizar el cambio de nuevo en unos segundos.", 409],
   UNEXPECTED_LENS_MOUNT: ["UNEXPECTED_LENS_MOUNT", "Solo los cristales pueden tener una montura asociada.", 409],
 });
 
@@ -237,6 +244,63 @@ export async function getSalePaymentBatch(saleId, requestKey, actor) {
   if (!result) throwRepositoryReason("SALE_NOT_FOUND");
   await assertSaleBranch(result.sale, actor);
   return result;
+}
+
+function quotationRecipient(value) {
+  const email = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (email.length > 254 || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email)) {
+    throw new AppError({ code: "INVALID_QUOTATION_EMAIL", message: "Indica un correo válido para enviar la cotización.", status: 400 });
+  }
+  return email;
+}
+
+function quotationEmailStatus(email) {
+  return {
+    createdAt: email.createdAt,
+    deliveryMode: email.deliveryMode,
+    id: email.id,
+    lastError: email.lastError,
+    nextAttemptAt: email.nextAttemptAt,
+    recipientEmail: email.recipientEmail,
+    sentAt: email.sentAt,
+    skipReason: email.skipReason,
+    status: email.status,
+    version: email.payload.version,
+  };
+}
+
+export async function getQuotationEmails(saleId, actor, dependencies = {}) {
+  const sale = await getSale(saleId, actor, dependencies);
+  if (!quotationState(sale)) throwRepositoryReason("QUOTATION_NOT_EMAILABLE");
+  const email = getTransactionalEmailDiagnostic(dependencies.environment);
+  const history = await (dependencies.listEmails ?? listQuotationEmails)(sale.id);
+  return { available: email.ready && email.mode !== "disabled", mode: email.mode, history: history.map(quotationEmailStatus) };
+}
+
+export async function sendQuotationEmail(saleId, input, actor, dependencies = {}) {
+  requirePermissions(actor, [PERMISSIONS.SALES_READ, PERMISSIONS.SALES_UPDATE]);
+  const sale = await getSale(saleId, actor, dependencies);
+  if (quotationState(sale) !== "current") throwRepositoryReason("QUOTATION_NOT_EMAILABLE");
+  const version = new Date(sale.updatedAt).toISOString();
+  if (input?.version !== version) {
+    throw new AppError({ code: "QUOTATION_VERSION_CHANGED", message: "La cotización cambió. Vuelve a abrir el detalle antes de enviarla.", status: 409 });
+  }
+  const recipientEmail = quotationRecipient(input?.email ?? sale.customer?.email);
+  const email = getTransactionalEmailDiagnostic(dependencies.environment);
+  if (!email.ready || email.mode === "disabled") {
+    throw new AppError({ code: "QUOTATION_EMAIL_UNAVAILABLE", message: "El envío de correos no está habilitado. Puedes descargar la cotización en PDF.", status: 503 });
+  }
+  const pdf = await (dependencies.createPdf ?? createQuotationPdf)(quotationDocumentData(sale));
+  const payload = {
+    branchName: sale.branch?.name ?? null,
+    pdfBase64: Buffer.from(pdf).toString("base64"),
+    saleNumber: sale.saleNumber,
+    totalCents: sale.totalCents,
+    validUntil: sale.quotationValidUntil ? new Date(sale.quotationValidUntil).toISOString() : null,
+    version,
+  };
+  const deduplicationKey = `quotation:${sale.id}:${createHash("sha256").update(`${version}:${recipientEmail}`).digest("hex")}`;
+  return quotationEmailStatus(await (dependencies.enqueueEmail ?? enqueueQuotationEmail)({ deduplicationKey, payload, recipientEmail, saleId: sale.id }));
 }
 
 export async function changeSaleStatus(saleId, input, actor, dependencies = {}) {

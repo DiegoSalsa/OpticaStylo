@@ -16,6 +16,7 @@ const payloadByCode = {
   PAYMENT_CONFIRMED: { amountCents: 20000, saleNumber: 21 },
   POS_PAYMENT_RECEIPT: { balanceCents: 25000, paidCents: 20000, receiptNumber: 8, saleNumber: 21 },
   POS_FINAL_RECEIPT: { balanceCents: 0, receiptNumber: 9, saleNumber: 21, totalCents: 45000 },
+  QUOTATION_EMAIL: { saleNumber: 21, totalCents: 45000, pdfBase64: "JVBERi0=", validUntil: "2027-01-01T17:00:00Z" },
 };
 
 for (const templateCode of TRANSACTIONAL_EMAIL_TEMPLATE_CODES) {
@@ -25,9 +26,10 @@ for (const templateCode of TRANSACTIONAL_EMAIL_TEMPLATE_CODES) {
       { mode: "live", timeZone: "America/Santiago" },
     );
     assert.match(rendered.html, /<meta name="viewport"/);
-    assert.match(rendered.html, /Stylo Vivo/);
+    const brand = templateCode === "QUOTATION_EMAIL" ? "Óptica Stylo" : "Stylo Vivo";
+    assert.ok(rendered.html.includes(brand));
     assert.ok(rendered.text.length > 20);
-    assert.match(rendered.subject, /^Stylo Vivo · /);
+    assert.ok(rendered.subject.startsWith(`${brand} · `));
     assert.match(rendered.version, /\.v1$/);
   });
 }
@@ -39,6 +41,14 @@ test("escapa todo contenido dinámico insertado en HTML", () => {
   );
   assert.equal(rendered.html.includes("<script>"), false);
   assert.match(rendered.html, /&lt;script&gt;/);
+});
+
+test("adjunta el PDF comercial con su número y sin rutas internas", () => {
+  const rendered = renderTransactionalEmail({ payload: payloadByCode.QUOTATION_EMAIL, templateCode: "QUOTATION_EMAIL" }, { mode: "test" });
+  assert.equal(rendered.subject, "[PRUEBA] Óptica Stylo · Cotización N.º 21");
+  assert.deepEqual(rendered.attachments, [{ content: "JVBERi0=", filename: "cotizacion-21.pdf" }]);
+  assert.match(rendered.text, /45[.]000/);
+  assert.doesNotMatch(rendered.html, /\/app\/ventas|\/api\/sales/);
 });
 
 test("marca claramente una redirección de prueba", () => {

@@ -24,11 +24,13 @@ import {
   getTransactionalEmailEligibility,
   getTransactionalEmailMetrics,
   renewAppointmentEmailClaim,
+  renewQuotationEmailClaim,
   retryTransactionalEmail,
   startTransactionalEmailWorkerRun,
   suppressTransactionalEmail,
 } from "../repositories/transactional-email-repository.js";
 import { AppError } from "../utils/app-error.js";
+import { QUOTATION_EMAIL } from "../utils/quotation-data.js";
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -184,6 +186,15 @@ export async function processTransactionalEmailBatch(options = {}, dependencies 
         // Dar al proveedor el timeout completo mientras la cita conserva el horario enviado.
         const expiry = await (dependencies.renewAppointmentClaim ?? renewAppointmentEmailClaim)(email.id, workerId, config.lockSeconds);
         if (!expiry || expiry.getTime() <= Date.now() + config.timeoutMs) continue;
+      }
+      if (email.templateCode === QUOTATION_EMAIL) {
+        const claim = await (dependencies.renewQuotationClaim ?? renewQuotationEmailClaim)(email, workerId, config.lockSeconds);
+        if (!claim.eligible) {
+          await (dependencies.suppressEmail ?? suppressTransactionalEmail)(email.id, workerId, claim.reason);
+          logTransition(logger, email.id, "SUPPRESSED", claim.reason);
+          continue;
+        }
+        if (!claim.expiresAt || claim.expiresAt.getTime() <= Date.now() + config.timeoutMs) continue;
       }
       const delivery = await provider.send({ email, recipient, rendered });
       const status = config.mode === "test" ? "TEST_SENT" : "SENT";

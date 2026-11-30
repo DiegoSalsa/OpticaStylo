@@ -35,7 +35,20 @@ test("envía texto y HTML con clave de idempotencia estable", async () => {
   const body = JSON.parse(captured.options.body);
   assert.equal(body.to[0], request.recipient);
   assert.equal(body.text, "Seguro");
+  assert.equal(body.attachments, undefined);
   assert.equal(captured.options.headers.Authorization.includes(config.apiKey), true);
+});
+
+test("envía el adjunto Base64 sin cambiar la clave de idempotencia", async () => {
+  const attachments = [{ content: "JVBERi0=", filename: "cotizacion-21.pdf" }];
+  const provider = createResendEmailProvider(config, {
+    fetch: async (_url, options) => {
+      assert.deepEqual(JSON.parse(options.body).attachments, attachments);
+      assert.equal(options.headers["Idempotency-Key"], `stylo_${request.email.id}_v1`);
+      return Response.json({ id: "mensaje-sintético" });
+    },
+  });
+  await provider.send({ ...request, rendered: { ...request.rendered, attachments } });
 });
 
 test("clasifica rate limit como error temporal y respeta retry-after", async () => {

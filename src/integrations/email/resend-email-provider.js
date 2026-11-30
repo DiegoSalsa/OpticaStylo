@@ -44,6 +44,7 @@ export function createResendEmailProvider(config, dependencies = {}) {
       try {
         response = await fetcher(RESEND_EMAIL_ENDPOINT, {
           body: JSON.stringify({
+            ...(rendered.attachments?.length ? { attachments: rendered.attachments } : {}),
             from: config.from,
             html: rendered.html,
             subject: rendered.subject,

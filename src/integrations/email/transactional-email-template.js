@@ -16,6 +16,7 @@ export const TRANSACTIONAL_EMAIL_TEMPLATE_CODES = Object.freeze([
   "PAYMENT_CONFIRMED",
   "POS_PAYMENT_RECEIPT",
   "POS_FINAL_RECEIPT",
+  QUOTATION_EMAIL,
 ]);
 
 export function escapeEmailHtml(value) {
@@ -84,6 +85,14 @@ function professionalAppointmentContent(payload, timeZone) {
 function contentFor(email, timeZone) {
   const payload = email.payload ?? {};
   switch (email.templateCode) {
+    case QUOTATION_EMAIL:
+      return {
+        brand: "Óptica Stylo",
+        title: `Cotización ${saleReference(payload) ?? ""}`.trim(),
+        intro: `Adjuntamos tu cotización en PDF con el detalle de productos e importes. ${QUOTATION_NOTICE}`,
+        facts: [["Sucursal", payload.branchName], ["Vigencia", payload.validUntil ? localDate(payload.validUntil, timeZone) : "Sin fecha registrada"], ["Total cotizado", clp(payload.totalCents)]],
+        attachment: payload.pdfBase64 && { content: payload.pdfBase64, filename: `cotizacion-${Number(payload.saleNumber)}.pdf` },
+      };
     case "SHIPPING_UPDATE":
       return { title: payload.synthetic ? "Actualización de despacho SINTÉTICO" : "Actualización de despacho", intro: "Consulta el progreso del despacho desde el detalle privado de tu pedido.", facts: [["OT", payload.ot], ["Etapa", ({ PREPARED: "Preparado", OT_ISSUED: "Orden de transporte emitida", HANDED_OVER: "Entregado al transportista", DELIVERED: "Entregado", EXCEPTION: "Incidencia logística" })[payload.stage] ?? "Actualización logística"]] };
     case "ACCOUNT_CREATED":
@@ -170,22 +179,27 @@ export function renderTransactionalEmail(email, { mode, timeZone = "America/Sant
   const facts = visibleFacts(content.facts);
   const isTest = mode === "test";
   const prefix = isTest ? "[PRUEBA] " : "";
-  const subject = `${prefix}${BRAND_NAME} · ${content.title}`;
+  const brand = content.brand ?? BRAND_NAME;
+  const subject = `${prefix}${brand} · ${content.title}`;
   const testHtml = isTest
     ? '<div style="background:#fff3cd;color:#5f4600;padding:12px 20px;text-align:center;font-weight:700">MENSAJE DE PRUEBA · No fue enviado al destinatario original</div>'
     : "";
   const factHtml = facts.length > 0
     ? `<table role="presentation" style="width:100%;border-collapse:collapse;margin:24px 0">${facts.map(([label, value]) => `<tr><td style="padding:12px 0;border-top:1px solid #dce7e3;color:#55706a">${escapeEmailHtml(label)}</td><td style="padding:12px 0;border-top:1px solid #dce7e3;text-align:right;font-weight:700">${escapeEmailHtml(value)}</td></tr>`).join("")}</table>`
     : "";
-  const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeEmailHtml(subject)}</title></head><body style="margin:0;background:#f4f1eb;font-family:Arial,sans-serif;color:#17352f;line-height:1.6">${testHtml}<main style="max-width:600px;margin:0 auto;padding:24px"><section style="background:#ffffff;border:1px solid #dce7e3;border-radius:18px;padding:32px"><p style="margin:0 0 8px;color:#08705d;font-size:14px;font-weight:800;letter-spacing:.08em;text-transform:uppercase">${BRAND_NAME}</p><h1 style="margin:0 0 20px;font-size:28px;line-height:1.2">${escapeEmailHtml(content.title)}</h1><p style="margin:0">${escapeEmailHtml(content.intro)}</p>${factHtml}<p style="margin:24px 0 0;color:#55706a;font-size:13px">Este correo contiene solo la información mínima de esta operación.</p></section><p style="text-align:center;color:#6f7d79;font-size:12px">Plantilla ${TEMPLATE_VERSION}</p></main></body></html>`;
+  const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeEmailHtml(subject)}</title></head><body style="margin:0;background:#f4f1eb;font-family:Arial,sans-serif;color:#17352f;line-height:1.6">${testHtml}<main style="max-width:600px;margin:0 auto;padding:24px"><section style="background:#ffffff;border:1px solid #dce7e3;border-radius:18px;padding:32px"><p style="margin:0 0 8px;color:#08705d;font-size:14px;font-weight:800;letter-spacing:.08em;text-transform:uppercase">${brand}</p><h1 style="margin:0 0 20px;font-size:28px;line-height:1.2">${escapeEmailHtml(content.title)}</h1><p style="margin:0">${escapeEmailHtml(content.intro)}</p>${factHtml}<p style="margin:24px 0 0;color:#55706a;font-size:13px">Este correo contiene solo la información mínima de esta operación.</p></section><p style="text-align:center;color:#6f7d79;font-size:12px">Plantilla ${TEMPLATE_VERSION}</p></main></body></html>`;
   const textFacts = facts.map(([label, value]) => `${label}: ${value}`).join("\n");
   const text = [
     isTest ? "MENSAJE DE PRUEBA. No fue enviado al destinatario original." : null,
-    BRAND_NAME,
+    brand,
     content.title,
     content.intro,
     textFacts || null,
     `Plantilla ${TEMPLATE_VERSION}`,
   ].filter(Boolean).join("\n\n");
-  return { html, subject, text, version: TEMPLATE_VERSION };
+  return { html, subject, text,
+    version: content.brand ? "quotation.v1" : TEMPLATE_VERSION,
+    ...(content.attachment ? { attachments: [content.attachment] } : {}),
+  };
 }
+import { QUOTATION_EMAIL, QUOTATION_NOTICE } from "../../utils/quotation-data.js";
