@@ -1376,6 +1376,14 @@
         "constraint:transactional_email_outbox:transactional_email_template": "1e1088bc2f89c7a47eb61d92fba3fb552684ec6387cd091cbf0f24ef6fc7646c",
         "index:transactional_email_outbox:transactional_email_quotation_recent": "ce631c5cafb0a741cc54ff645a57d5591c69e11c768f0915fe5dd19ad0e71649"
       }
+    },
+    {
+      "name": "20261130001000_reference_lens_catalog_names",
+      "checksums": [
+        "99f95fe5885970bf5293eadc21c3f5718c44aa2150f5af123d212b8a06ef2e6a",
+        "aa97f2726565a4146935969e9f90624ee06f28598fa35ab2f3303132dcbab232"
+      ],
+      "changes": {}
     }
   ],
   "legacyShape": {
