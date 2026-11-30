@@ -3,6 +3,8 @@ export const ADMIN_LIST_PAGE_SIZE = 10;
 
 export function paginationReducer(state, action) {
   switch (action.type) {
+    case "replaceFilters":
+      return { ...state, filters: action.filters, page: 1 };
     case "filters": {
       const filters = { ...state.filters, ...action.filters };
       if (JSON.stringify(filters) === JSON.stringify(state.filters)) return state;

@@ -17,6 +17,12 @@ test("recargar después de crear o editar conserva contexto y página", () => {
   assert.deepEqual(paginationReducer(state,{type:"reload"}),{...state,revision:1});
   assert.equal(paginationReducer(state,{type:"page",page:0}).page,1);
 });
+test("reemplazar filtros limpia la búsqueda y el estado al cambiar de sección", () => {
+  const state = { page: 6, revision: 0, filters: { search: "Ana", paymentState: "paid" } };
+  assert.deepEqual(paginationReducer(state, { type: "replaceFilters", filters: {} }), { ...state, page: 1, filters: {} });
+  const allSales = paginationReducer(state, { type: "replaceFilters", filters: { search: "Ana" } });
+  assert.equal(new URLSearchParams(resourceUrl("/api/sales?view=pos-sales", allSales.filters, 1).split("?")[1]).has("paymentState"), false);
+});
 test("consulta paginada combina filtros y conserva parámetros del endpoint", () => {
   const params = new URL(resourceUrl("/api/sales?status=QUOTATION",{search:"Ana & Pedro",origin:"IN_STORE"},6),"https://test.invalid").searchParams;
   assert.equal(params.get("page"),"6"); assert.equal(params.get("pageSize"),"20");

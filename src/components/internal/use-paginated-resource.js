@@ -32,12 +32,13 @@ export default function usePaginatedResource(endpoint, { enabled = true, initial
   }, [enabled, key, request.page, url]);
 
   const setFilters = useCallback((filters) => dispatch({ type: "filters", filters }), []);
+  const replaceFilters = useCallback((filters = {}) => dispatch({ type: "replaceFilters", filters }), []);
   const setPage = useCallback((page) => dispatch({ type: "page", page }), []);
   const reload = useCallback(() => dispatch({ type: "reload" }), []);
   const current = enabled && result?.key === key;
   const status = !current ? "loading" : result.error ? "error" : "ready";
   return {
     ...(current && result.data ? result.data : { items: [], page: request.page, pageSize: ADMIN_LIST_PAGE_SIZE, total: 0, totalPages: 0 }),
-    error: current ? result.error : "", filters: request.filters, reload, setFilters, setPage, status,
+    error: current ? result.error : "", filters: request.filters, reload, replaceFilters, setFilters, setPage, status,
   };
 }
