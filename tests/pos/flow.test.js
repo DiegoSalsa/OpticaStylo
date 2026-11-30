@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
 import {before,beforeEach,afterEach,after,test} from "node:test";
 import {randomUUID} from "node:crypto";
+import {writeFile} from "node:fs/promises";
+import path from "node:path";
 import {database} from "../prescriptions/helpers.js";
 import {evaluation} from "../evaluation-data.js";
 import {inventoryDemo} from "../inventory/data.js";
+import { PDFDocument, PDFRawStream, decodePDFRawStream } from "pdf-lib";
+import { sendQuotationEmail } from "../../src/services/sale-service.js";
+import { processTransactionalEmailById } from "../../src/services/transactional-email-service.js";
+import { EmailProviderError } from "../../src/integrations/email/resend-email-provider.js";
 const [a,b]=inventoryDemo.branches;let db,admin,staff,toClose=[];
 async function http(path,{body,cookie=admin,method="GET",key=randomUUID()}={}){assert.match(process.env.EVALUATION_HTTP_URL,/^http:\/\/127\.0\.0\.1:3119$/);return fetch(`${process.env.EVALUATION_HTTP_URL}${path}`,{method,headers:{cookie,"Content-Type":"application/json","X-Idempotency-Key":key},...(body?{body:JSON.stringify(body)}:{})});}
 async function value(response,status=200){const result=await response.json();assert.equal(response.status,status,JSON.stringify(result));assert.equal(result.success,true);return result.data;}
@@ -188,4 +194,116 @@ test("18 · Venta sin cliente ni receta reserva múltiples productos y liquida e
   assert.equal((await stock(secondFrame)).on_hand, 9);
   assert.equal((await stock(frame, b)).on_hand, 10);
   assert.equal((await stock(secondFrame, b)).reserved, 0);
+});
+
+async function textOperators(pdf) {
+  const document = await PDFDocument.load(pdf);
+  const streams = document.getPages().flatMap((page) => page.node.Contents().asArray())
+    .map((reference) => Buffer.from(decodePDFRawStream(document.context.lookup(reference, PDFRawStream)).decode()).toString("ascii"));
+  return { document, streams: streams.join("\n").toUpperCase() };
+}
+
+test("19 · PDF A4 conserva importes persistidos, pagina y respeta el alcance comercial", async () => {
+  const first = await product();
+  const rows = Array.from({ length: 65 }, (_, index) => ({
+    id: randomUUID(), sku: `PDF-${randomUUID()}`.toUpperCase(), is_test_data: true, category: "ACCESSORY",
+    created_by: evaluation.adminId, updated_by: evaluation.adminId,
+    unit_price_cents: 1000, inventory_mode: "ON_DEMAND",
+    name: `Producto ${index + 1} · Montura larga con descripción comercial para probar el ancho de la tabla`,
+  }));
+  await db.products.createMany({ data: rows });
+  const items = [{ productId: first, quantity: 3 }, ...rows.map(({ id }) => ({ productId: id, quantity: 1 }))];
+  const quote = await value(await http("/api/sales", { method: "POST", body: { operation: "QUOTATION", branchId: b, items } }), 201);
+  const url = `/api/sales/${quote.id}/quotation/pdf`;
+  const response = await http(url);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "application/pdf");
+  assert.match(response.headers.get("content-disposition"), /^inline/);
+  const bytes = await response.arrayBuffer();
+  const { document, streams } = await textOperators(bytes);
+  assert.ok(document.getPageCount() >= 3);
+  for (const page of document.getPages()) {
+    assert.ok(Math.abs(page.getWidth() - 595.28) < .1);
+    assert.ok(Math.abs(page.getHeight() - 841.89) < .1);
+  }
+  const printedTotal = Buffer.from("$68.000", "latin1").toString("hex").toUpperCase();
+  assert.equal(quote.totalCents, 68000);
+  assert.ok(streams.includes(printedTotal));
+  if (process.env.PRESCRIPTION_TEST_OUTPUT) {
+    await writeFile(path.join(process.env.PRESCRIPTION_TEST_OUTPUT, "cotizacion-a4-multipagina.pdf"), Buffer.from(bytes));
+  }
+  assert.match((await http(`${url}?download=1`)).headers.get("content-disposition"), /^attachment/);
+  assert.equal((await http(url, { cookie: staff })).status, 403);
+  assert.equal((await http(`/api/sales/${quote.id}/quotation/email`, { cookie: staff })).status, 403);
+  assert.equal((await http(`/api/sales/${quote.id}/receipt`, { method: "POST", body: {} })).status, 409);
+  assert.equal((await stock(first, b)).reserved, 0);
+  assert.equal(await db.sale_payments.count({ where: { sale_id: quote.id } }), 0);
+  await db.sales.update({ where: { id: quote.id }, data: { quotation_valid_until: new Date("2000-01-01T12:00:00Z") } });
+  assert.equal((await http(`/api/sales/${quote.id}`, { method: "PATCH", body: { branchId: b, items } })).status, 409);
+  assert.equal((await http(`/api/sales/${quote.id}/confirm`, { method: "POST" })).status, 409);
+  const expired = await value(await http(`/api/sales?view=quotations&quotationState=expired&search=%23${quote.saleNumber}`));
+  assert.equal(expired.items[0].id, quote.id);
+  const cancelled = await value(await http(`/api/sales/${quote.id}/status`, { method: "PATCH", body: { status: "CANCELLED", cancellationReason: "Cierre de prueba sintética" } }));
+  assert.equal(cancelled.isQuotation, true);
+  const cancelledList = await value(await http(`/api/sales?view=quotations&quotationState=cancelled&search=%23${quote.saleNumber}`));
+  assert.equal(cancelledList.items[0].id, quote.id);
+  const sales = await value(await http(`/api/sales?view=pos-sales&search=%23${quote.saleNumber}`));
+  assert.equal(sales.total, 0);
+  assert.equal((await http(url)).status, 200);
+});
+
+test("20 · Correo de cotización deduplica versiones, simula y reintenta con el PDF original", async () => {
+  const productId = await product();
+  const body = { operation: "QUOTATION", branchId: a, items: [{ productId, quantity: 1 }] };
+  const quote = await value(await http("/api/sales", { method: "POST", body }), 201);
+  const actor = { userId: evaluation.adminId, permissions: ["sales.read", "sales.update", "branches.access_all"] };
+  const simulate = { NODE_ENV: "test", EMAIL_MODE: "simulate" };
+  const testMode = { NODE_ENV: "test", EMAIL_MODE: "test", EMAIL_TEST_RECIPIENT: "buzon@example.invalid",
+    EMAIL_FROM: "Optica Stylo <synthetic@example.invalid>", RESEND_API_KEY: "synthetic-key" };
+  const send = (sale, email = "comprador@example.invalid", environment = simulate) =>
+    sendQuotationEmail(sale.id, { email, version: sale.updatedAt }, actor, { environment });
+  const [one, two] = await Promise.all([send(quote), send(quote)]);
+  assert.equal(one.id, two.id);
+  assert.equal(one.status, "PENDING");
+  assert.equal("payload" in one, false);
+  const history = await value(await http(`/api/sales/${quote.id}/quotation/email`));
+  assert.equal(history.available, false);
+  assert.equal(history.history.length, 1);
+  const neverSend = { send: () => assert.fail("La simulación nunca sale a un proveedor") };
+  const disabled = await processTransactionalEmailById(one.id, { environment: { EMAIL_MODE: "disabled" }, provider: neverSend });
+  assert.equal(disabled.claimed, 0);
+  assert.equal((await processTransactionalEmailById(one.id, { environment: simulate, provider: neverSend })).simulated, 1);
+  const stale = await send(quote, "anterior@example.invalid");
+  const changed = await value(await http(`/api/sales/${quote.id}`, { method: "PATCH", body: { ...body, items: [{ productId, quantity: 2 }] } }));
+  assert.notEqual(changed.updatedAt, quote.updatedAt);
+  await assert.rejects(send(quote), { code: "QUOTATION_VERSION_CHANGED" });
+  await processTransactionalEmailById(stale.id, { environment: testMode, provider: neverSend });
+  const suppressed = await db.transactional_email_outbox.findUniqueOrThrow({ where: { id: stale.id } });
+  assert.equal(suppressed.skip_reason, "QUOTATION_VERSION_CHANGED");
+  const retry = await send(changed, "comprador@example.invalid", testMode);
+  let original;
+  const provider = { async send({ email, recipient, rendered }) {
+    assert.equal(recipient, testMode.EMAIL_TEST_RECIPIENT);
+    const bytes = Buffer.from(rendered.attachments[0].content, "base64");
+    assert.match(rendered.subject, /^(\[PRUEBA\] )Óptica Stylo/);
+    assert.match(rendered.text, /2[.]000/);
+    assert.equal((await PDFDocument.load(bytes)).getPageCount(), 1);
+    assert.equal(email.id, retry.id);
+    if (original) assert.deepEqual(bytes, original);
+    else {
+      original = bytes;
+      const mutation = await http(`/api/sales/${quote.id}`, { method: "PATCH", body });
+      assert.equal(mutation.status, 409);
+      assert.equal((await mutation.json()).error.code, "QUOTATION_EMAIL_PROCESSING");
+      throw new EmailProviderError({ code: "timeout", retryable: true });
+    }
+    return { provider: "RESEND", providerMessageId: `synthetic-${randomUUID()}` };
+  } };
+  assert.equal((await processTransactionalEmailById(retry.id, { environment: testMode, provider })).failed, 1);
+  assert.equal((await db.transactional_email_outbox.findUniqueOrThrow({ where: { id: retry.id } })).status, "FAILED");
+  await db.transactional_email_outbox.update({ where: { id: retry.id }, data: { next_attempt_at: new Date(0) } });
+  assert.equal((await processTransactionalEmailById(retry.id, { environment: testMode, provider })).sent, 1);
+  const delivered = await db.transactional_email_outbox.findUniqueOrThrow({ where: { id: retry.id } });
+  assert.equal(delivered.status, "TEST_SENT");
+  assert.ok(delivered.sent_at);
 });

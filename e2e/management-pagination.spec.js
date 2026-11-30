@@ -207,9 +207,9 @@ test("POS recupera cotizaciones posteriores y mantiene importes",async({page})=>
   await panel.getByRole("button",{name:"Página 5",exact:true}).click();
   await panel.getByRole("button",{name:"Página 13",exact:true}).click();
   await expect(panel.getByText("Mostrando 121–123 de 123",{exact:true})).toBeVisible();
-  const number=await panel.locator("article strong").first().innerText();
+  const number=await panel.locator("article").first().getAttribute("aria-label");
   await panel.getByRole("button",{name:"Cargar para vender"}).first().click();
-  await expect(page.locator(".ticket-head h2")).toHaveText(number.replace("Cotización","Venta"));
+  await expect(page.locator(".ticket-head h2")).toHaveText(number);
   await expect(page.locator(".ticket-lines").getByText("Estuche de prueba",{exact:true})).toBeVisible();
   await expect(page.locator(".ticket-totals")).toContainText("5.000");
   await page.getByRole("button",{name:"Cotizaciones",exact:true}).click();

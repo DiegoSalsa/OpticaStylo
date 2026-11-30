@@ -1,5 +1,6 @@
 import {test,expect} from "@playwright/test";
 import {randomUUID} from "node:crypto";
+import {writeFile} from "node:fs/promises";
 import {database,ids,prescription} from "../prescriptions/helpers.js";
 import {evaluation} from "../evaluation-data.js";
 import {inventoryDemo} from "../inventory/data.js";
@@ -47,9 +48,10 @@ test("Cliente comercial, cotización y stock del local; empleado no puede operar
   const count=await page.request.post("/api/inventory",{headers:{"X-Idempotency-Key":randomUUID()},data:{branchId,productId:product.id,kind:"COUNT",quantity:2,expectedVersion:null,reason:"Conteo sintético del caso de navegador"}});expect(count.status()).toBe(200);
   await page.getByText("Cliente e historial (opcional)",{exact:true}).click();await page.getByRole("button",{name:"+ Crear cliente",exact:true}).click();await page.getByLabel("Nombre",{exact:true}).fill("Comprador POS sintético");await page.getByLabel("Correo opcional",{exact:true}).fill(`pos-ui-${randomUUID()}@example.invalid`);await page.getByRole("button",{name:"Crear y seleccionar",exact:true}).click();await expect(page.getByRole("status").filter({hasText:"Cliente creado y seleccionado"})).toBeVisible();await expect(page.getByRole("heading",{name:"Paciente",exact:true})).toHaveCount(0);
   const button=await search(page,sku);await button.click();await button.click();await expect(button).toBeDisabled();await page.getByRole("button",{name:`Restar una unidad de ${productName}`,exact:true}).click();
+  await page.locator(".pos-discount summary").click();
   await page.getByLabel("Descuento manual (CLP)",{exact:true}).fill("100");await page.getByLabel("Motivo obligatorio",{exact:true}).fill("Convenio sintético autorizado");await page.getByLabel("Correo del supervisor",{exact:true}).fill(evaluation.adminEmail);await page.getByLabel("Contraseña del supervisor",{exact:true}).fill(evaluation.password);await page.getByRole("button",{name:"Autorizar descuento",exact:true}).click();await expect(page.getByRole("status").filter({hasText:"Descuento autorizado temporalmente"})).toBeVisible();
   const quotedResponse=page.waitForResponse((r)=>r.url().endsWith("/api/sales")&&r.request().method()==="POST");await page.getByRole("button",{name:"Crear cotización",exact:true}).click();const quote=(await(await quotedResponse).json()).data;await expect(page.getByRole("status").filter({hasText:/Cotización N.º.*creada/})).toBeVisible();
-  await page.getByRole("button",{name:"Nueva venta",exact:true}).click();await page.getByRole("button",{name:"Cotizaciones",exact:true}).click();await page.locator(".quotation-list article").filter({hasText:`Cotización N.º ${quote.saleNumber} ·`}).getByRole("button",{name:"Cargar para vender",exact:true}).click();await page.getByRole("button",{name:"Confirmar y cobrar",exact:true}).click();
+  await page.getByRole("button",{name:"Nueva venta",exact:true}).click();await page.getByRole("button",{name:"Cotizaciones",exact:true}).click();await page.getByRole("article",{name:`Cotización N.º ${quote.saleNumber}`, exact:true}).getByRole("button",{name:"Cargar para vender",exact:true}).click();await page.getByRole("button",{name:"Confirmar y cobrar",exact:true}).click();
   await page.getByRole("combobox",{name:"Medio de pago 1",exact:true}).selectOption("BANK_TRANSFER");await page.getByLabel("Referencia o folio 1",{exact:true}).fill("TRANSFERENCIA-VERIFICADA-SINTETICA");await confirmPayment(page);await expect(page.getByText("Venta pagada. Existencias descontadas de Sucursal sintética A.",{exact:true})).toBeVisible();
   await page.getByText("Compras anteriores del cliente",{exact:true}).click();await expect(page.getByRole("button",{name:/Ver compra N.º/})).toBeVisible();
   await page.request.post("/api/auth/logout");await login(page,inventoryDemo.staffEmail);await page.goto("/app/ventas");await expect(page.getByRole("combobox",{name:"Sucursal de la venta",exact:true}).locator(`option[value="${inventoryDemo.branches[1]}"]`)).toHaveCount(0);
@@ -71,7 +73,7 @@ test("Reabrir una cotización óptica conserva la receta externa y sus valores a
   expect((await page.request.patch("/api/auth/me", { data: { branchId: inventoryDemo.branches[1] } })).status()).toBe(200);
   expect((await page.request.get(`/api/external-prescriptions/${external.id}?branchId=${inventoryDemo.branches[1]}`)).status()).toBe(404);
   await page.reload();
-  await page.getByRole("button",{name:"Cotizaciones",exact:true}).click();await page.locator(".quotation-list article").filter({hasText:`Cotización N.º ${quote.saleNumber} ·`}).getByRole("button",{name:"Cargar para vender",exact:true}).click();
+  await page.getByRole("button",{name:"Cotizaciones",exact:true}).click();await page.getByRole("article",{name:`Cotización N.º ${quote.saleNumber}`,exact:true}).getByRole("button",{name:"Cargar para vender",exact:true}).click();
   await expect(page.getByLabel("OD sphere",{exact:true})).toHaveValue("-1.25");await expect(page.getByLabel("Distancia pupilar",{exact:true})).toHaveValue("62");const confirmed=page.waitForResponse((r)=>r.url().endsWith(`/api/sales/${quote.id}/confirm`)&&r.request().method()==="POST");await page.getByRole("button",{name:"Confirmar y cobrar",exact:true}).click();expect((await confirmed).status()).toBe(200);
   const persisted=(await(await page.request.get(`/api/sales/${quote.id}`)).json()).data;expect(persisted.status).toBe("PENDING");expect(persisted.externalPrescription.id).toBe(external.id);expect(persisted.patient.id).toBe(evaluation.patientId);
 });
@@ -158,4 +160,80 @@ test("Abono recupera una respuesta perdida y reintenta solo el comprobante", asy
   await page.reload();
   await expect(page.getByRole("button", { name: "Confirmar cobro", exact: true })).toHaveCount(0);
   await expect(page.getByRole("link", { name: /Comprobante N.º/ })).toHaveCount(2);
+});
+
+test("Listados independientes y cotización editable con detalle, PDF y envío contextual", async ({ page }, info) => {
+  await login(page);
+  await page.goto("/app/ventas");
+  await page.getByRole("combobox", { name: "Sucursal de la venta" }).selectOption(branchId);
+  const scanner = page.getByRole("textbox", { name: "Ingresar SKU con escáner" });
+  await scanner.fill("INV-NAVEGADOR-2");
+  await scanner.press("Enter");
+  await expect(page.locator(".ticket-line")).toHaveCount(1);
+  await expect(scanner).toBeFocused();
+
+  if (info.project.name === "escritorio") {
+    await page.getByRole("textbox", { name: "Buscar productos", exact: true }).fill("INV-NAVEGADOR");
+    await expect(page.locator(".product-results button")).toHaveCount(2);
+    for (const [width, height] of [[1600, 1080], [1280, 800], [820, 1040], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await page.screenshot({ path: info.outputPath(`mostrador-${width}.png`), fullPage: true });
+    }
+    await page.setViewportSize({ width: 1440, height: 960 });
+  }
+
+  const created = page.waitForResponse((res) => new URL(res.url()).pathname === "/api/sales" && res.request().method() === "POST");
+  await page.getByRole("button", { name: "Crear cotización", exact: true }).click();
+  const quote = (await (await created).json()).data;
+  const title = `Cotización N.º ${quote.saleNumber}`;
+  await expect(page.locator(".ticket-head h2")).toHaveText(title);
+
+  const listRequest = (view, params) => page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/sales" && url.searchParams.get("view") === view && params(url.searchParams);
+  });
+  await page.getByRole("button", { name: "Consultar ventas", exact: true }).click();
+  const filtered = listRequest("pos-sales", (params) => params.get("paymentState") === "paid");
+  await page.getByRole("combobox", { name: "Estado de cobro" }).selectOption("paid");
+  await filtered;
+  const all = listRequest("pos-sales", (params) => !params.has("paymentState"));
+  await page.getByRole("combobox", { name: "Estado de cobro" }).selectOption("");
+  await all;
+  await page.getByRole("textbox", { name: "Buscar ventas" }).fill("Cliente residual");
+  const residual = listRequest("pos-sales", (params) => params.get("search") === "Cliente residual" && params.get("paymentState") === "paid");
+  await page.getByRole("combobox", { name: "Estado de cobro" }).selectOption("paid");
+  await residual;
+  const clear = listRequest("quotations", (params) => !params.has("paymentState") && !params.has("search"));
+  await page.getByRole("button", { name: "Cotizaciones", exact: true }).click();
+  await clear;
+  await expect(page.getByRole("textbox", { name: "Buscar cotizaciones" })).toHaveValue("");
+  const operation = page.getByRole("article", { name: title, exact: true });
+  await expect(operation).toBeVisible();
+  if (info.project.name === "escritorio") await page.screenshot({ path: info.outputPath("listado-cotizaciones.png"), fullPage: true });
+  await operation.getByRole("button", { name: "Ver cotización" }).click();
+  const detail = page.getByRole("dialog", { name: title });
+  await expect(detail).toBeVisible();
+  await expect(detail.getByText("Total cotizado")).toBeVisible();
+  await expect(detail.getByRole("link", { name: "Imprimir" })).toHaveAttribute("href", `/api/sales/${quote.id}/quotation/pdf`);
+  const download = await detail.getByRole("link", { name: "Descargar PDF" }).getAttribute("href");
+  const pdf = await page.request.get(download);
+  expect(pdf.status()).toBe(200);
+  expect(pdf.headers()["content-type"]).toBe("application/pdf");
+  if (info.project.name === "escritorio") {
+    await writeFile(info.outputPath("cotizacion-guardada.pdf"), await pdf.body());
+    await page.screenshot({ path: info.outputPath("detalle-cotizacion.png"), fullPage: true });
+  }
+  await detail.getByRole("button", { name: "Enviar por correo" }).click();
+  await detail.getByRole("textbox", { name: "Correo del destinatario" }).fill("cliente@example.invalid");
+  await expect(detail.getByText("El envío está deshabilitado. Puedes descargar el PDF.")).toBeVisible();
+  await expect(detail.getByRole("button", { name: "Confirmar envío" })).toBeDisabled();
+  await detail.getByRole("button", { name: "Editar o convertir en venta" }).click();
+  await expect(detail).toHaveCount(0);
+  await page.locator(".ticket-line").getByRole("button", { name: /^Agregar / }).click();
+  const revised = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/sales/${quote.id}` && response.request().method() === "PATCH");
+  await page.getByRole("button", { name: "Guardar cotización" }).click();
+  expect((await (await revised).json()).data.totalCents).toBe(quote.totalCents * 2);
+  const updatedPdf = await page.request.get(download);
+  expect((await updatedPdf.body()).equals(await pdf.body())).toBe(false);
 });
