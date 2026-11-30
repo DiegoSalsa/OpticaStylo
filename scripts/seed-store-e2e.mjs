@@ -12,7 +12,7 @@ export const ids = {
 export function requireIsolatedStoreDatabase() {
   const schema = new URL(process.env.DATABASE_URL).searchParams.get("schema");
   if (!/^stylo_e2e_[0-9a-f]{16}$/.test(schema ?? "") || schema !== process.env.STORE_E2E_SCHEMA) {
-    throw new Error("Las pruebas requieren un esquema aislado generado por run-store-e2e.mjs.");
+    throw new Error("El catálogo sintético requiere un esquema local aislado stylo_e2e.");
   }
 }
 export async function seedStoreE2e() {

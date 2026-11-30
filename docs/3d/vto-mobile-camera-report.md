@@ -101,7 +101,7 @@ Las imágenes descargadas permanecen en el dispositivo y no están en Git. [Regi
 
 ## 8. Preservación notebook
 
-[Fingerprints](../../tests/fixtures/notebook-approved-fingerprints.json) fijan SHA-256 de 17 archivos del commit aprobado: escala física/iris, geometría, PoseFilter, timeline, tracking worker/core, runtime/contrato/importador, proyección, renderer de modelos, ambos GLB y sus metadatos. Una prueba adicional fija el hash de todas las reglas CSS desktop anteriores al breakpoint móvil. Todos coinciden. No se agregó ningún `mobileScaleFactor`.
+[Fingerprints](https://github.com/DiegoSalsa/OpticaStylo/blob/1ba3df195d73724d5892fab96b2bf957120e6671/tests/fixtures/notebook-approved-fingerprints.json) fijan SHA-256 de 17 archivos del commit aprobado: escala física/iris, geometría, PoseFilter, timeline, tracking worker/core, runtime/contrato/importador, proyección, renderer de modelos, ambos GLB y sus metadatos. Una prueba adicional fija el hash de todas las reglas CSS desktop anteriores al breakpoint móvil. Todos coinciden. No se agregó ningún `mobileScaleFactor`.
 
 En el navegador, a 1366×900, el visor desktop mide **652,70×367,14** antes y después; el rectángulo cover y los constraints son idénticos, alineación 0 px. [Antes desktop](mobile-camera-evidence/desktop-before.json), [después desktop](mobile-camera-evidence/desktop-after.json). Los tests anteriores de escala física, anclaje, patillas, colisiones y filtros permanecen y pasan. Esta evidencia no sustituye otra prueba física del notebook.
 

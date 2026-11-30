@@ -1,5 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { execute, prepareIsolation, readState, sanitizedEnvironment } from "./academic-isolation.mjs";
 
@@ -11,73 +11,18 @@ if (phase === "prepare") {
 } else {
   const state = await readState();
   const environment = await sanitizedEnvironment(state);
-  const commands = {
-    validate: ["node_modules/prisma/build/index.js", "validate"],
-    lint: ["node_modules/eslint/bin/eslint.js", "."],
-    general: ["--test"],
-    integration: ["--test", "tests/integration/academic-critical-flows.test.js"],
-    "professional-emails": ["--test", "tests/integration/professional-appointment-email.test.js"],
-    management: ["--test", "tests/integration/management-pagination.test.js"],
-    store: ["--test", "tests/integration/store-guest-checkout.test.js"],
-    catalog: ["--test", "tests/integration/store-catalog.test.js"],
-    reports: ["--test", "tests/integration/report-dates.test.js"],
-    demo: ["scripts/prepare-demo-data.mjs"],
-    "seed-store": ["scripts/seed-academic-legacy.mjs", "store"],
-    "seed-management": ["scripts/seed-academic-legacy.mjs", "management"],
-    "store-e2e": ["node_modules/playwright/cli.js", "test", "--config", "playwright.config.mjs", "store-guest-checkout.spec.js"],
-    "management-e2e": ["node_modules/playwright/cli.js", "test", "--config", "playwright.config.mjs", "management-pagination.spec.js", "--project", "desktop"],
-    "demo-e2e": ["node_modules/playwright/cli.js", "test", "--config", "playwright.config.mjs", "demo-regression.spec.js", "--project", "desktop"],
-    build: ["node_modules/next/dist/bin/next", "build"],
-    seed: ["scripts/seed-academic-demo.mjs"],
-    "refresh-e2e": ["scripts/seed-academic-demo.mjs", "refresh-e2e"],
-    e2e: ["node_modules/playwright/cli.js", "test", "--config", "playwright.academic.config.mjs"],
-  };
-  if (phase === "general") {
-    delete environment.STORE_E2E_SCHEMA;
-    delete environment.ACADEMIC_ISOLATION;
-  }
-  if (commands[phase]) {
-    const git = await execute("git", ["rev-parse", "HEAD"]);
-    const branch = await execute("git", ["branch", "--show-current"]);
-    const suffix = new Date().toISOString().replace(/[:.]/g, "-");
-    const log = path.join(state.evidenceDir, `${phase}-${suffix}.log`);
-    const browserReport = path.join(state.evidenceDir, `${phase}-${suffix}-playwright-results.json`);
-    let transientSchema=null;
-    try {
-      // Cada suite PostgreSQL recibe tablas nuevas sin alterar la demostración del servidor.
-      if(["integration","professional-emails","store","management","catalog","reports"].includes(phase)) {
-        transientSchema=`stylo_e2e_${randomBytes(8).toString("hex")}`;
-        await execute("docker",["exec",state.container,"psql","-U","stylo_test","-d",state.database,"-v","ON_ERROR_STOP=1","-c",`CREATE SCHEMA "${transientSchema}";`]);
-        const url=new URL(state.databaseUrl);url.searchParams.set("schema",transientSchema);
-        environment.DATABASE_URL=url.href;environment.STORE_E2E_SCHEMA=transientSchema;
-        await execute(process.execPath,["node_modules/prisma/build/index.js","migrate","deploy"],environment,`${log}.migrations`);
-      }
-      const result = await execute(process.execPath, commands[phase], {
-        ...environment, NODE_ENV: phase === "build" ? "production" : "test",
-        ACADEMIC_EVIDENCE_DIR: state.evidenceDir,
-        STORE_E2E_REPORT_PATH: browserReport,
-        // La preparación manual mantiene fecha configurable y confirmación explícita.
-        ...(phase === "demo" ? { DEMO_DATE: process.env.DEMO_DATE, DEMO_PREPARE_CONFIRM: process.env.DEMO_PREPARE_CONFIRM } : {}),
-      }, log);
-      const record = { phase, testedAt: new Date().toISOString(), branch: branch.output.trim(), sha: git.output.trim(),
-        workingTree: (await execute("git", ["status", "--porcelain"])).output.trim(),
-        command: `node ${commands[phase].join(" ")}`, code: result.code, durationMs: result.durationMs, log,
-        ...(["e2e","store-e2e","management-e2e","demo-e2e"].includes(phase)?{browserReport}:{}), ...(transientSchema?{transientSchema}:{}), };
-      await writeFile(`${log}.json`, JSON.stringify(record, null, 2));
-      console.log(JSON.stringify(record));
-      console.log(result.output.slice(-6500));
-    } catch (error) {
-      await writeFile(`${log}.json`, JSON.stringify({ phase, sha: git.output.trim(), branch: branch.output.trim(),
-        testedAt: new Date().toISOString(), code: error.result?.code ?? null, durationMs: error.result?.durationMs ?? null,
-        command: `node ${commands[phase].join(" ")}`, log }, null, 2));
-      console.error(error.result?.output.slice(-10000) ?? error.message);
+  if (phase === "demo" || phase === "build") {
+    const args = phase === "demo" ? ["scripts/prepare-demo-data.mjs"] : ["node_modules/next/dist/bin/next", "build"];
+    const result = await execute(process.execPath, args, {
+      ...environment, NODE_ENV: phase === "build" ? "production" : "test",
+      ...(phase === "demo" && {
+        DEMO_DATE: process.env.DEMO_DATE, DEMO_PREPARE_CONFIRM: process.env.DEMO_PREPARE_CONFIRM,
+      }),
+    }).catch((error) => {
+      console.error(error.result?.output ?? error.message);
       process.exitCode = 1;
-    } finally {
-      if(transientSchema) {
-        if(!/^stylo_e2e_[0-9a-f]{16}$/.test(transientSchema)||transientSchema===state.schema) throw new Error("Limpieza de schema no autorizada.");
-        await execute("docker",["exec",state.container,"psql","-U","stylo_test","-d",state.database,"-v","ON_ERROR_STOP=1","-c",`DROP SCHEMA "${transientSchema}" CASCADE;`]);
-      }
-    }
+    });
+    if (result) console.log(result.output.trim());
   } else if (phase === "reset") {
     // El guard anterior confirma propiedad, host local y nombre exclusivo de esta ejecución.
     await execute("docker", ["exec", state.container, "psql", "-U", "stylo_test", "-d", state.database, "-v", "ON_ERROR_STOP=1", "-c",

@@ -1,26 +1,31 @@
 import { defineConfig, devices } from "@playwright/test";
 
+const baseURL = process.env.EVALUATION_HTTP_URL;
+if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(baseURL ?? "")) {
+  throw new Error("Inicia Playwright mediante npm run test:evaluation:e2e.");
+}
+
 export default defineConfig({
-  testDir: "./e2e",
+  testDir: "./tests/e2e",
   testMatch: "evaluation.spec.js",
   fullyParallel: false,
   workers: 1,
   retries: 0,
   timeout: 60_000,
   expect: { timeout: 10_000 },
-  outputDir: "tmp/evaluation/artifacts",
+  outputDir: "tmp/evaluation-revision-2/artifacts",
   reporter: [
     ["list"],
-    ["json", { outputFile: "tmp/evaluation/e2e-results.json" }],
-    ["html", { outputFolder: "tmp/evaluation/playwright-report", open: "never" }],
+    ["json", { outputFile: process.env.EVALUATION_E2E_REPORT ?? "tmp/evaluation-revision-2/e2e-results.json" }],
   ],
   use: {
     ...devices["Desktop Chrome"],
-    baseURL: process.env.EVALUATION_HTTP_URL ?? "http://127.0.0.1:3117",
-    channel: process.env.STORE_E2E_BROWSER_CHANNEL ?? (process.platform === "win32" ? "msedge" : undefined),
-    trace: "on",
-    screenshot: "on",
-    video: "retain-on-failure",
+    baseURL,
+    headless: true,
+    serviceWorkers: "block",
+    timezoneId: "America/Santiago",
+    trace: "retain-on-failure",
+    screenshot: "only-on-failure",
   },
   projects: [{ name: "evaluacion-chromium" }],
   // El runner administra PostgreSQL y Next.js también en Windows, donde

@@ -22,7 +22,7 @@ const baseInput = {
   ],
 };
 
-test("una excepción cerrada prevalece sobre la semana habitual", () => {
+test("UNI-03 · una excepción cerrada prevalece sobre la semana habitual", () => {
   assert.deepEqual(
     buildAvailabilitySlots({
       ...baseInput,

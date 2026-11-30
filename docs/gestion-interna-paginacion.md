@@ -80,9 +80,8 @@ la validación y transición autorizada del backend.
 - `src/app/api/sales/summary/route.js`, `src/services/sale-service.js`,
   `src/validations/sale-validation.js` y los repositorios de ventas, clientes
   y pacientes.
-- Pruebas de paginación, dashboard, RUT y ventas; fixture e integración de
-  gestión interna; `e2e/management-pagination.spec.js` y el comando
-  `npm run test:management:e2e`.
+- Pruebas de paginación, dashboard, RUT y ventas, incluidas integración y
+  pruebas de navegador de gestión interna en la revisión original.
 
 ## Validaciones ejecutadas
 
@@ -91,7 +90,7 @@ la validación y transición autorizada del backend.
 | `npm run lint` | Aprobado, sin errores ni advertencias de ESLint. |
 | `npm test` | 715 pruebas: 713 aprobadas, 2 omitidas por requerir entorno de integración aislado, 0 fallos. |
 | `npm run build` | Aprobado con Next.js 16.3.8 y Turbopack. |
-| `npm run test:management:e2e` | 9 pruebas de integración PostgreSQL aprobadas y 18 escenarios Playwright aprobados. Incluye compilación de producción aislada. |
+| Suite histórica de gestión interna | 9 pruebas de integración PostgreSQL aprobadas y 18 escenarios Playwright aprobados. Incluye compilación de producción aislada. |
 
 La integración de gestión interna omitida en `npm test` sí se ejecutó con el
 harness aislado: ocho escenarios más su prueba contenedora, sin omisiones.

@@ -53,31 +53,14 @@ la versión de texto contigua sirve como referencia verificable de sus valores.
 Si un horario elegido ya está ocupado por datos que no pertenecen a esta demo,
 el script lo conserva y lo informa como conflicto; nunca lo reemplaza.
 
-## Regresiones reproducibles
+## Ensayo local
 
 ```powershell
-node scripts/run-academic-validation.mjs catalog
-node scripts/run-academic-validation.mjs reports
-node scripts/run-academic-validation.mjs integration
-node scripts/run-academic-validation.mjs store
-node scripts/run-academic-validation.mjs management
 node scripts/run-academic-validation.mjs build
 node scripts/run-academic-validation.mjs serve
 ```
 
-Las primeras cinco suites reciben un esquema nuevo por ejecución. El servidor
-permanece en la última terminal; en otra puede ejecutarse `demo-e2e` después de
-`demo`. Para las suites históricas de tienda y gestión, empezar cada una con
-`reset` y su correspondiente `seed-store` o `seed-management`, sin otra suite
-activa. Mezclar fixtures altera sus conteos y no es una prueba válida de esos
-escenarios. `reset` solo actúa sobre el esquema sintético del contenedor propio.
-
-`store-e2e` omite dos recorridos de imagen si Cloudinary está deshabilitado.
-Esos recorridos requieren almacenamiento de prueba autorizado; no copiar todos
-los secretos productivos al laboratorio. `demo-e2e` simula una caída de carga
-para verificar la recuperación manual y no necesita proveedores externos.
-
-Logs y capturas permanecen en `tmp/`. Evitar nombres de scripts temporales que
-coincidan con `test-*.mjs`, porque `node --test` también los descubre. Al terminar
-los ensayos, detener el servidor y ejecutar `cleanup` para retirar únicamente
-el contenedor registrado de esta ejecución.
+Para ensayar con la aplicación abierta, mantén `serve` activo. Al terminar,
+detén el servidor y ejecuta `node scripts/run-academic-validation.mjs cleanup`
+para retirar el contenedor del ensayo. Usa `npm test` desde otra sesión sin
+el servidor del ensayo para ejecutar los 16 casos de defensa con su propia base.

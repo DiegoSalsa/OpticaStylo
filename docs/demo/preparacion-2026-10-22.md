@@ -84,13 +84,10 @@ incluyen los contenedores de subpruebas cuando su runner los cuenta.
 | Selección académica: 4 integraciones HTTP existentes | 4 | 4 | 0 | 0 |
 | Selección académica: 2 E2E existentes | 2 | 2 | 0 | 0 |
 
-Se conservan sin cambios los cuatro archivos unitarios elegidos, las cuatro
-integraciones de `tests/http/evaluation.test.js`, los dos casos de
-`e2e/evaluation.spec.js`, sus configuraciones y comandos de selección. No se
-convirtió el conjunto académico en una suite mayor. Las nuevas regresiones
-quedan en archivos separados. Los nueve omitidos de `npm test` requieren
-entornos explícitos de integración; sus recorridos pertinentes se ejecutaron
-por separado.
+Esa revisión conservó los cuatro archivos unitarios elegidos, las cuatro
+integraciones HTTP, los dos casos E2E y sus configuraciones. Las regresiones
+adicionales se ejecutaron por separado. Los nueve casos omitidos por
+`npm test` en esa revisión requerían entornos explícitos de integración.
 
 La ejecución inicial sin almacenamiento externo omitió dos E2E de imagen y
 una integración; después se ejecutaron con Cloudinary real y pasaron. Hubo

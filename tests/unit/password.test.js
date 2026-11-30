@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { hashPassword, verifyPassword } from "../../src/auth/password.js";
 
-test("verifica la contraseña correcta", async () => {
+test("UNI-04 · verifica la contraseña correcta", async () => {
   const password = "Otra-frase-segura-para-pruebas-2026";
   const storedHash = await hashPassword(password);
 

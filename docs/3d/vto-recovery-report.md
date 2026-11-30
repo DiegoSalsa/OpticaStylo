@@ -136,8 +136,8 @@ facial: no puede garantizarse la dimensión real individual sin calibración.
 | `npm test` | 747 tests: 738 pasan, 9 omitidos por los requisitos de integración ya existentes, 0 fallos |
 | `npm run build` | compilación de producción correcta, 69 páginas |
 | `npm audit --omit=dev` | 0 vulnerabilidades; se usó `NODE_OPTIONS=--dns-result-order=ipv4first` tras timeout de red IPv6 |
-| `node --test tests/virtual-try-on-3d/*.test.js tests/utils/virtual-try-on-3d-geometry.test.js` | 243 pasan, 0 fallos |
-| `playwright test -c playwright.vto.config.mjs` con fixture local | 9 pasan, 0 fallos |
+| Pruebas históricas de geometría y recuperación del probador | 243 pasan, 0 fallos |
+| Suite histórica de Playwright del probador con fixture local | 9 pasan, 0 fallos |
 
 Las herramientas npm se instalaron fuera del repositorio para no contaminar
 el descubrimiento de `node --test`. No se cambian dependencias ni lockfile.

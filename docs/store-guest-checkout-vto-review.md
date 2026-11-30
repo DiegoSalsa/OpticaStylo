@@ -88,7 +88,7 @@ Las capturas de pedidos muestran estados pendientes reales de prueba. No represe
 | Sesión y privacidad | `src/auth/store-session.js`, `src/utils/store-response.js`, rutas de carrito, recetas y pedidos bajo `src/app/api/store/`. |
 | Borradores y navegación | `src/utils/store-cart-draft.js`, `src/utils/store-client.js`. |
 | VTO y catálogo | `src/services/bundled-try-on-models.js`, `src/repositories/virtual-try-on-3d-repository.js`, `src/services/store-catalog-service.js`, `src/services/virtual-try-on-3d-catalog-service.js`; `catalog-browser.js`, `featured-products.js`, interfaz/overlay/CSS del probador. |
-| Pruebas y entorno | `e2e/store-guest-checkout.spec.js`, `playwright.config.mjs`, `scripts/run-store-e2e.mjs`, `seed-store-e2e.mjs`, `verify-store-sandbox-checkout.mjs`, tests focalizados, `next.config.mjs`, configuración ESLint, package y lockfile. |
+| Pruebas y entorno | Suite histórica de checkout invitado, catálogo sintético, verificación de pago sandbox, pruebas focalizadas, `next.config.mjs`, configuración ESLint, package y lockfile. |
 
 ## Publicación y límites de verificación
 

@@ -75,8 +75,8 @@ Las integraciones externas se habilitan mediante variables de entorno. El proyec
 | `npm run build` | Genera la compilación optimizada de producción |
 | `npm run start` | Inicia una compilación de producción |
 | `npm run lint` | Comprueba la calidad estática del código |
-| `npm test` | Ejecuta todas las pruebas automatizadas |
-| `npm run test:watch` | Repite las pruebas afectadas durante el desarrollo |
+| `npm test` | Ejecuta los 16 casos de defensa |
+| `npm run test:watch` | Repite las pruebas unitarias durante el desarrollo |
 | `npm run db:check` | Comprueba la conexión con PostgreSQL |
 | `npm run prisma:generate` | Genera Prisma Client |
 | `npm run prisma:validate` | Valida `prisma/schema.prisma` |
@@ -140,7 +140,7 @@ src/
 ├── services/      Reglas y coordinación de negocio
 ├── utils/         Utilidades comunes
 └── validations/   Validación de entradas
-tests/              Pruebas unitarias, integración, seguridad e infraestructura
+tests/              Pruebas unitarias, de integración y de extremo a extremo
 ```
 
 La arquitectura de persistencia es `Route Handler → Service → Repository → Prisma ORM → PostgreSQL`. No se admite SQL raw ni acceso directo con `pg`.
@@ -209,7 +209,7 @@ El workflow `.github/workflows/quality.yml` ejecuta `npm ci`, generación y vali
 
 El proyecto incluye controles de acceso por permisos, sesiones revocables, cookies `HttpOnly`, limitación de solicitudes, idempotencia, validación de archivos, verificación de webhooks y Prisma Migrate. Los secretos nunca deben versionarse; `.env.example` y `config/universidad.env.example` contienen únicamente nombres y valores de referencia. `CUSTOMER_PATIENT_OTP_SECRET` debe ser independiente de `CRON_SECRET` y tener al menos 32 caracteres.
 
-Las pruebas se organizan por ámbito: aplicación, autenticación, configuración, base de datos, infraestructura, integraciones, repositorios, seguridad, servicios, interfaz, utilidades y validaciones.
+Los 16 casos de la revisión de Taller/Docker se organizan en `tests/unit`, `tests/integration` y `tests/e2e`.
 
 ## Despliegues
 
@@ -227,11 +227,21 @@ Las pruebas se organizan por ámbito: aplicación, autenticación, configuració
 - Inventario real, integración con un proveedor externo, existencias y reglas de despacho quedan fuera del alcance actual.
 - Los precios definitivos de cristales, adicionales y sucursales de retiro requieren validación comercial antes de una publicación final.
 
-## Pendientes técnicos
+## Defensa académica
 
-El repositorio no declara Docker como requisito y por eso no se añadieron `Dockerfile` ni `docker-compose.yml`. La incorporación de una imagen reproducible puede evaluarse cuando exista una necesidad de infraestructura concreta.
+Con Docker local iniciado, instala las dependencias con `npm ci` y Chromium con `npx playwright install chromium`. `npm test` y `npm run test:evaluation` ejecutan 6 pruebas unitarias, 6 de integración HTTP y 4 E2E. Integración y E2E inician su propio PostgreSQL temporal y un servidor local.
 
-La [preparación de la segunda evaluación](docs/testing/segunda-evaluacion.md) reúne cuatro áreas unitarias existentes, cuatro pruebas HTTP con PostgreSQL efímero y dos flujos Playwright con login por formulario. Ejecuta `npm run test:evaluation` para verificarlos o `npm run test:evaluation:ui` para demostrarlos en Playwright UI. El entorno de evaluación no requiere `.env` ni credenciales externas. Los escenarios anteriores de tienda y paginación mantienen sus comandos propios.
+Ejecuta un grupo con `npm run test:evaluation:unit`, `npm run test:evaluation:integration` o `npm run test:evaluation:e2e`. Añade el identificador tras `--` para ejecutar un caso, por ejemplo `npm run test:evaluation:e2e -- E2E-03`. `npm run test:unit` ejecuta solo las unitarias. `npm run test:evaluation:ui` abre los cuatro escenarios E2E en Playwright UI.
+
+Para levantar la demostración local con datos ficticios en PowerShell, espera que ambos servicios estén saludables en `docker compose ps` antes de consultar el endpoint.
+
+```powershell
+docker compose up --build -d
+docker compose ps
+Invoke-RestMethod http://localhost:3000/api/health
+```
+
+El instalador para un servidor Linux conserva su flujo de tres comandos. [Despliegue Docker para Taller](docs/despliegue-docker-taller.md)
 
 ## Licencia
 

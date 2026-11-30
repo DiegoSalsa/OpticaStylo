@@ -1,7 +1,7 @@
 import { loadProjectEnvironment } from "./load-environment.mjs";
 import { mkdir } from "node:fs/promises";
 import { addDemoDays, demoDate, demoInstant, DEMO_TIME_ZONE } from "./demo-configuration.mjs";
-import { requireAcademicIsolation, seedAcademicData, ids } from "../tests/fixtures/academic-data.js";
+import { requireAcademicIsolation, seedAcademicData, ids } from "./demo-support/academic-data.js";
 import { createSale } from "../src/services/sale-service.js";
 
 loadProjectEnvironment();
