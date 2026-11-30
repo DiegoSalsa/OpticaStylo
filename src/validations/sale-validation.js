@@ -295,6 +295,7 @@ export function validateSaleListQuery(searchParams) {
   const origin = ({ WEB: "ONLINE", POS: "IN_STORE" })[rawOrigin] ?? (rawOrigin || null);
   const view = searchParams.get("view") || null;
   const paymentState = searchParams.get("paymentState") || null;
+  const quotationState = searchParams.get("quotationState") || null;
 
   if (!Number.isInteger(page) || page < 1) fail("La página no es válida.");
   if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
@@ -304,8 +305,9 @@ export function validateSaleListQuery(searchParams) {
     fail("El estado no es válido.");
   if (search.length > 100) fail("La búsqueda no puede superar 100 caracteres.");
   if (origin && !["ONLINE", "IN_STORE"].includes(origin)) fail("El origen no es válido.");
-  if (view && !["active", "delivered", "history"].includes(view)) fail("La vista de pedidos no es válida.");
+  if (view && !["active", "delivered", "history", "pos-sales", "quotations"].includes(view)) fail("La vista de pedidos no es válida.");
   if (paymentState && !["unpaid", "partial", "paid"].includes(paymentState)) fail("El estado de cobro no es válido.");
+  if (quotationState && (view !== "quotations" || !["current", "expired", "cancelled", "approval"].includes(quotationState))) fail("El estado de cotización no es válido.");
 
   return {
     customerId: rawCustomerId ? validateSaleId(rawCustomerId, "cliente") : null,
@@ -317,5 +319,6 @@ export function validateSaleListQuery(searchParams) {
     status,
     view,
     ...(paymentState ? { paymentState } : {}),
+    ...(quotationState ? { quotationState } : {}),
   };
 }

@@ -8,13 +8,17 @@ import { customerIdentityScope, patientIdentityScope } from "../auth/branch-iden
 import { hasGlobalBranchAccess } from "../auth/permissions.js";
 import { externalPrescriptionScope } from "./external-prescription-repository.js";
 import { assertSaleBranch } from "../auth/sale-branch-access.js";
+import { QUOTATION_EMAIL } from "../utils/quotation-data.js";
 import { assertBranch, inventoryBranchAccess, reserveSaleInventory, settleSaleInventory } from "./inventory-repository.js";
 import {
   consumeDiscountAuthorizationWithClient,
   lockDiscountAuthorizationWithClient,
 } from "./discount-authorization-grant-repository.js";
 
+const quotationCancellation = { previous_status: "QUOTATION", new_status: "CANCELLED" };
+const quotationEvents = { where: quotationCancellation, select: { id: true }, take: 1 };
 const saleInclude = {
+  sale_events: quotationEvents,
   users_sales_created_byTousers: { select: { id: true, first_name: true, last_name: true } },
   branches: true,
   inventory_reservations: true,
@@ -36,6 +40,7 @@ const saleInclude = {
 // The list preserves its summary contract without loading line items, clinical
 // records, prescription files, receipt payloads or payment provider details.
 export const saleListInclude = {
+  sale_events: quotationEvents,
   users_sales_created_byTousers: { select: { id: true, first_name: true, last_name: true } },
   branches: true,
   customers: { select: { email: true, first_names: true, last_names: true, phone: true, rut: true } },
@@ -56,9 +61,9 @@ export const saleListInclude = {
 
 export const ORDER_STATUSES = ["PENDING", "PAID", "IN_PREPARATION", "READY", "DELIVERED", "CANCELLED"];
 
-export function saleListWhere({ customerId, origin, search = "", status, view, branchId, allowedBranchIds, paymentState } = {}) {
+export function saleListWhere({ customerId, origin, search = "", status, view, branchId, allowedBranchIds, paymentState, quotationState } = {}) {
   const statuses = view === "active" ? ["PENDING", "PAID", "IN_PREPARATION", "READY"]
-    : view === "delivered" ? ["DELIVERED"] : view === "history" ? ORDER_STATUSES : null;
+    : view === "delivered" ? ["DELIVERED"] : ["history", "pos-sales"].includes(view) ? ORDER_STATUSES : null;
   const where = {
     ...(branchId ? { branch_id: branchId } : {}),
     ...(customerId ? { customer_id: customerId } : {}),
@@ -70,9 +75,24 @@ export function saleListWhere({ customerId, origin, search = "", status, view, b
     else where.status = status;
   }
   if (allowedBranchIds) where.AND = [...(where.AND ?? []), { branch_id: { in: allowedBranchIds } }];
-  if (paymentState === "paid") {
+  if (view === "quotations") {
+    const now = new Date();
+    const unexpired = { OR: [{ quotation_valid_until: null }, { quotation_valid_until: { gt: now } }] };
+    const approval = { discount_cents: { gt: 0 }, discount_authorized_by: null };
+    const cancelled = { status: "CANCELLED", sale_events: { some: quotationCancellation } };
+    const live = { status: "QUOTATION" };
+    const groups = {
+      approval: { ...live, ...unexpired, ...approval },
+      cancelled,
+      current: { ...live, ...unexpired, NOT: approval },
+      expired: { ...live, quotation_valid_until: { lte: now } },
+    };
+    where.AND = [...(where.AND ?? []), quotationState ? groups[quotationState] : { OR: [live, cancelled] }];
+  }
+  if (view === "pos-sales") where.AND = [...(where.AND ?? []), { NOT: { status: "CANCELLED", sale_events: { some: quotationCancellation } } }];
+  if (paymentState === "paid" && view !== "quotations") {
     where.AND = [...(where.AND ?? []), { status: { in: ["PAID", "IN_PREPARATION", "READY", "DELIVERED"] } }];
-  } else if (paymentState) {
+  } else if (paymentState && view !== "quotations") {
     where.AND = [...(where.AND ?? []), { status: "PENDING", sale_payments: { [paymentState === "partial" ? "some" : "none"]: {} } }];
   }
   if (!search) return where;
@@ -146,6 +166,7 @@ function mapSale(row, details = true) {
     seller: row.users_sales_created_byTousers ? { id: row.created_by, name: `${row.users_sales_created_byTousers.first_name} ${row.users_sales_created_byTousers.last_name}` } : null,
     reservation: row.inventory_reservations?.map((r) => ({ productId: r.product_id, quantity: r.quantity, status: r.status, expiresAt: r.expires_at })),
     id: row.id, origin: row.origin, paidCents, paymentMethod: row.payment_method,
+    isQuotation: row.status === "QUOTATION" || (row.status === "CANCELLED" && Boolean(row.sale_events?.length)),
     patient: row.patients ? {
       firstNames: row.patients.first_names, id: row.patients.id,
       lastNames: row.patients.last_names, rut: row.patients.rut,
@@ -387,6 +408,8 @@ export async function updateSaleDraft(saleId, draft, actorUserId, actor) {
     const sale = await client.sales.findUnique({ where: { id: saleId } });
     if (!sale) return { reason: "SALE_NOT_FOUND", sale: null };
     if (sale.status !== "QUOTATION") return { reason: "SALE_NOT_EDITABLE", sale: null };
+    if (sale.quotation_valid_until && sale.quotation_valid_until <= new Date()) return { reason: "QUOTATION_EXPIRED", sale: null };
+    if (await quotationEmailProcessing(client, saleId)) return { reason: "QUOTATION_EMAIL_PROCESSING", sale: null };
     if (actor) {
       await assertSaleBranch({ branchId: sale.branch_id }, actor, client);
       await inventoryBranchAccess(actor, draft.branchId, client);
@@ -439,6 +462,13 @@ async function enqueueOrder(client, sale) {
   });
 }
 
+async function quotationEmailProcessing(client, saleId) {
+  return Boolean(await client.transactional_email_outbox.findFirst({
+    where: { sale_id: saleId, template_code: QUOTATION_EMAIL, status: "PROCESSING", lock_expires_at: { gt: new Date() } },
+    select: { id: true },
+  }));
+}
+
 export async function confirmSale(saleId, actorUserId, actor) {
   // Ejecutar las operaciones relacionadas en una transacción para evitar estados parciales
   return retryTransaction(prisma, async (client) => {
@@ -456,7 +486,8 @@ export async function confirmSale(saleId, actorUserId, actor) {
     if (sale.status !== "QUOTATION") return { reason: "SALE_NOT_CONFIRMABLE", sale: null };
     if (Number(sale.discount_cents) > 0 && !sale.discount_authorized_by) return { reason: "DISCOUNT_AUTHORIZATION_INVALID", sale: null };
     if(sale.cash_session_id) await lockPaymentSession(client,sale,sale.cash_session_id,actor);
-    if (sale.quotation_valid_until && sale.quotation_valid_until < new Date()) return { reason: "QUOTATION_EXPIRED", sale: null };
+    if (sale.quotation_valid_until && sale.quotation_valid_until <= new Date()) return { reason: "QUOTATION_EXPIRED", sale: null };
+    if (await quotationEmailProcessing(client, saleId)) return { reason: "QUOTATION_EMAIL_PROCESSING", sale: null };
     if (sale.sale_items.some((item) => !item.products_sale_items_product_idToproducts.is_active)) return { reason: "PRODUCT_INACTIVE", sale: null };
     if (sale.sale_items.some((item) => Number(item.unit_price_cents)!==Number(item.products_sale_items_product_idToproducts.unit_price_cents))) cashError("QUOTATION_PRICE_CHANGED","Los precios cambiaron. Actualice y revise la cotización antes de convertirla en venta.");
     if (sale.optical_prescriptions) {
@@ -534,6 +565,7 @@ export async function changeSaleStatus(saleId, change, actorUserId, changedAt, a
       const shipment = await client.shipping_shipments.findUnique({ where: { sale_id: saleId } });
       if (shipment && !["PENDING_PREPARATION", "PREPARED", "CANCELLED"].includes(shipment.state)) return { reason: "SHIPMENT_CANCELLATION_REQUIRES_REVIEW", sale: null };
       if (!["QUOTATION", "PENDING"].includes(current.status)) return { reason: "SALE_NOT_CANCELLABLE", sale: null };
+      if (current.status === "QUOTATION" && await quotationEmailProcessing(client, saleId)) return { reason: "QUOTATION_EMAIL_PROCESSING", sale: null };
       if (current.sale_payments.length) return { reason: "SALE_HAS_PAYMENTS", sale: null };
       await settleSaleInventory(client, saleId, "RELEASE", actorUserId);
       if (shipment) {
