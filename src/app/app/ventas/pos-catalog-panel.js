@@ -3,7 +3,7 @@ import RutInput from "@/components/ui/rut-input";
 import CommercialProfile from "@/components/customers/commercial-profile";
 
 import Icon from "@/components/ui/icon";
-import { ADULT_BIRTH_DATE_CUTOFF, customerDetails } from "./pos-form-model";
+import { ADULT_BIRTH_DATE_CUTOFF, customerDetails, quotationExpired } from "./pos-form-model";
 
 const CATEGORIES = [
   ["ALL", "Todo"],
@@ -55,25 +55,24 @@ export default function PosCatalogPanel({ model }) {
     setSelectedLensMountId,
     soldFrames,
   } = model;
+  const preparing = !model.sale || (model.sale.status === "QUOTATION" && !quotationExpired(model.sale));
 
   return (
     <section className="pos-workspace">
-      {(!model.sale || model.sale.status === "QUOTATION") && <article className="app-card pos-section">
+      {preparing && <article className="app-card pos-section">
         <div className="pos-title">
           <div>
-            <h2>Preparar ticket</h2>
-            <p>
-              Precios controlados y existencias del local. Se revalidan al confirmar la venta.
-            </p>
+            <h2>Catálogo</h2>
           </div>
         </div>
+        <div className="pos-search-tools">
         <form className="scanner-field" onSubmit={scanSku}>
-          <Icon name="receipt" size={18} />
           <input
             aria-label="Ingresar SKU con escáner"
             disabled={!canEdit || !model.branchId}
             maxLength={80}
-            placeholder="Escanear SKU y presionar Enter"
+            autoComplete="off"
+            placeholder="Escanear SKU"
             ref={scannerRef}
           />
           <button
@@ -94,6 +93,7 @@ export default function PosCatalogPanel({ model }) {
             value={productSearch}
           />
         </div>
+        </div>
         <div
           className="product-categories"
           aria-label="Filtrar catálogo por categoría"
@@ -112,46 +112,41 @@ export default function PosCatalogPanel({ model }) {
             ),
           )}
         </div>
-        {activeCategory !== "PRESCRIPTION_LENS" && <div className="product-results">
+        {activeCategory !== "PRESCRIPTION_LENS" && <div className="product-results" aria-busy={products.loading}>
           {!model.branchId ? <p>Selecciona una sucursal para consultar el catálogo.</p> : products.loading ? (
-            <p>Cargando productos…</p>
+            <p role="status">Cargando productos…</p>
           ) : products.error ? (
-            <p className="inline-error">{products.error}</p>
+            <p className="inline-error" role="alert">{products.error}</p>
           ) : !products.items.length ? <p>No hay productos que coincidan.</p> : (
-            products.items.map((item) => (
+            products.items.map((item) => {
+              const stock = model.productStock(item);
+              const inTicket = model.lines.find((line) => line.id === item.id)?.quantity ?? 0;
+              return (
                 <button
-                  disabled={!canEdit || !model.productStock(item).available || (model.productStock(item).quantity!==null&&(model.lines.find((l)=>l.id===item.id)?.quantity??0)>=model.productStock(item).quantity)}
+                  disabled={!canEdit || !stock.available || (stock.quantity !== null && inTicket >= stock.quantity)}
                   key={item.id}
                   onClick={() => addProduct(item)}
                   type="button"
                 >
-                  <span className="product-symbol">
-                    <Icon
-                      name={item.category === "FRAME" ? "eye" : "package"}
-                    />
-                  </span>
-                  <span>
+                  <span className="pos-product-copy">
                     <strong>{item.name}</strong>
                     <small>
                       {item.sku}
-                      {item.requiresPrescription ? " · Receta opcional" : ""}
-                      {model.branchId ? model.productStock(item).quantity===null ? model.productStock(item).available ? " · Bajo pedido" : " · Sin inventario configurado" : ` · ${model.productStock(item).quantity} disponibles en el local` : " · Selecciona sucursal"}
+                      {stock.quantity === null ? (stock.available ? " · Bajo pedido" : " · Sin inventario configurado")
+                        : stock.quantity === 0 ? " · Agotado" : ` · ${stock.quantity} disponibles`}
                       {item.isTestData ? " · Dato de prueba" : ""}
                     </small>
                   </span>
                   <b>{money.format(item.unitPriceCents)}</b>
-                  <em>+</em>
+                  <em aria-hidden="true">+</em>
                 </button>
-              ))
+              );
+            })
           )}
         </div>}
-        <div className="lens-configuration">
-          <div>
-            <strong>Cristales para una montura</strong>
-            <p>
-              Selecciona el marco vendido o la montura del cliente.
-            </p>
-          </div>
+        <details className="pos-lens" open={activeCategory === "PRESCRIPTION_LENS" || Boolean(selectedLensId) || undefined}>
+          <summary>Cristales para una montura</summary>
+          <div className="lens-configuration">
           {lensOptions.loading ? (
             <p>Cargando opciones de cristales…</p>
           ) : lensOptions.error ? (
@@ -208,7 +203,8 @@ export default function PosCatalogPanel({ model }) {
           ) : (
             <p>No hay opciones de cristales configuradas para esta caja.</p>
           )}
-        </div>
+          </div>
+        </details>
       </article>}
       <details className="app-card pos-section pos-customer"><summary>{customer ? `Cliente: ${customer.firstNames} ${customer.lastNames ?? ""}` : "Cliente e historial (opcional)"}</summary>
         <div className="pos-title">
@@ -313,7 +309,7 @@ export default function PosCatalogPanel({ model }) {
         {customer&&<CommercialProfile key={customer.id} customerId={customer.id} compact revision={model.stockRevision}/>}
       </details>
 
-      {attachPrescription && offersPrescriptionAttachment && (
+      {preparing && attachPrescription && offersPrescriptionAttachment && (
         <article className="app-card pos-section">
           <div className="pos-title">
             <div>

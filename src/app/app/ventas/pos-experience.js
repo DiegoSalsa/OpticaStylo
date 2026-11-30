@@ -122,7 +122,7 @@ export default function PosExperience() {
   const [patientBirthDate, setPatientBirthDate] = useState("");
   const [quotationQuery, setQuotationQuery] = useState("");
   const [showQuotations, setShowQuotations] = useState(false);
-  const listParams = new URLSearchParams({ ...(branchId && { branchId }), ...(showQuotations === "SALES" ? { origin: "IN_STORE", view: "history" } : { status: "QUOTATION" }) });
+  const listParams = new URLSearchParams({ ...(branchId && { branchId }), ...(showQuotations === "SALES" ? { view: "pos-sales", origin: "IN_STORE" } : { view: "quotations" }) });
   const quotationList = usePaginatedResource(`/api/sales?${listParams}`, {
     enabled: showQuotations && Boolean(actor?.permissions.includes("sales.read")),
     reloadKey: stockRevision,
@@ -130,7 +130,6 @@ export default function PosExperience() {
   const [receipt, setReceipt] = useState(null);
   const [historySaleId,setHistorySaleId]=useState(null);
   const [cashRegister, setCashRegister] = useState(null);
-  const [cancelReason, setCancelReason] = useState("");
   const [externalPrescriptionId, setExternalPrescriptionId] = useState(null);
   const scannerRef = useRef(null);
   const scannerRequest = useRef(null);
@@ -543,15 +542,17 @@ export default function PosExperience() {
     setCashRegister(null);
     setBranchId(nextBranch);
     writeLocalBranch(actor.userId, nextBranch);
-    quotationList.setFilters({});
+    setShowQuotations(showQuotations);
+    quotationList.replaceFilters();
     setQuotationQuery("");
   }
 
-  function loadQuotations() {
-    setShowQuotations("QUOTATIONS");
+  function navigateOperations(section) {
+    if (section === showQuotations) return;
+    setError("");
+    setShowQuotations(section);
     setQuotationQuery("");
-    quotationList.setFilters({});
-    quotationList.reload();
+    quotationList.replaceFilters();
   }
 
   async function loadQuotation(id, initial = false) {
@@ -607,8 +608,10 @@ export default function PosExperience() {
         ? `Cotización N.º ${quote.saleNumber} recuperada. Revisa los precios y las existencias actuales antes de confirmar.`
         : `Operación N.º ${quote.saleNumber} recuperada con sus importes y pagos registrados.`);
       if (canPay) await payment.recoverPaymentSale(quote.id);
+      return true;
     } catch (requestError) {
       setError(requestError.message);
+      return false;
     } finally {
       busy.current = false;
       setPending(false);
@@ -807,37 +810,14 @@ export default function PosExperience() {
     }
   }
 
-  // Eliminar o cancelar cancel quotation de forma controlada y consistente
-  async function cancelQuotation() {
-    if (sale?.status !== "QUOTATION" || busy.current || pending) return;
-    busy.current = true;
-    scannerRequest.current?.abort();
-    setPending(true);
-    setError("");
-    try {
-      const cancelled = await readResponse(
-        await fetch(`/api/sales/${sale.id}/status`, {
-          body: JSON.stringify({
-            cancellationReason: cancelReason,
-            status: "CANCELLED",
-          }),
-          headers: { "Content-Type": "application/json" },
-          method: "PATCH",
-        }),
-      );
-      setSale(cancelled);
-      refreshStock();
-      setNotice(`Cotización N.º ${cancelled.saleNumber} cancelada.`);
-    } catch (requestError) {
-      setError(requestError.message);
-    } finally {
-      busy.current = false;
-      setPending(false);
-    }
+  function onQuotationChanged(updated) {
+    if (sale?.id === updated.id) setSale(updated);
+    quotationList.reload();
   }
 
   async function scanSku(event) {
     event.preventDefault();
+    const form = event.currentTarget;
     const code = scannerRef.current?.value.trim().toUpperCase();
     if (!code || !canEdit || busy.current) return;
     if (!branchId) {
@@ -869,6 +849,8 @@ export default function PosExperience() {
       if (added) setNotice(`${product.name} se agregó al ticket.`);
     } catch (requestError) {
       if (!controller.signal.aborted) setError(requestError.message);
+    } finally {
+      if (!controller.signal.aborted && form.contains(document.activeElement)) scannerRef.current?.focus();
     }
   }
 
@@ -900,7 +882,6 @@ export default function PosExperience() {
     setPrescriptionReader({ file: null, loading: false, result: null });
     setSale(null);
     setReceipt(null);
-    setCancelReason("");
     setExternalPrescriptionId(null);
     requestKeys.current.sale = null;
     setNewCustomer(false);
@@ -933,8 +914,7 @@ export default function PosExperience() {
         canPay,
         canReadSales: Boolean(actor?.permissions.includes("sales.read")),
         canSell,
-        cancelQuotation,
-        cancelReason,
+        onQuotationChanged,
         branches, branchId, changeBranch,
         stockRevision, productStock,
         quotationUnchanged,
@@ -959,7 +939,8 @@ export default function PosExperience() {
         lensOptions,
         lines,
         loadQuotation,
-        loadQuotations,
+        navigateOperations,
+        canManageQuotation: Boolean(actor?.permissions.includes("sales.update")),
         money,
         newCustomer,
         newPatient,
@@ -1000,7 +981,6 @@ export default function PosExperience() {
         selectedLensMountId,
         setActiveCategory,
         setAttachPrescription,
-        setCancelReason,
         setCashRegister,
         setCustomerSearch,
         setDiscountAuthorization,
@@ -1020,7 +1000,6 @@ export default function PosExperience() {
         setProductSearch,
         setSelectedLensId,
         setSelectedLensMountId,
-        setShowQuotations,
         showQuotations,
         soldFrames,
         subtotal,

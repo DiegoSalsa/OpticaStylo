@@ -86,7 +86,7 @@ export default function CashRegisterPanel({branchId,onChange,revision=0}) {
   }
   const current=historical??session, selected=terminals.find((t)=>t.id===terminalId);
   return <section className="app-card cash-register-panel" aria-labelledby="cash-register-title">
-    <div className="cash-register-heading"><div><h2 id="cash-register-title">Caja de la sucursal</h2><p>{session?`Abierta · ${session.terminal.name} · Responsable: ${session.openedBy.name}`:"Sin caja activa. Selecciona un punto de cobro."}</p></div><button className="text-button" disabled={busy} type="button" onClick={()=>{clearHistorical();setCounter((v)=>v+1);}}>Actualizar caja</button></div>
+    <div className="cash-register-heading"><div><h2 id="cash-register-title">Caja de la sucursal</h2><p>{session?`Abierta · ${session.terminal.name} · ${session.openedBy.name}`:"Sin caja activa"}</p></div><button className="text-button" disabled={busy} type="button" onClick={()=>{clearHistorical();setCounter((v)=>v+1);}}>Actualizar caja</button></div>
     {error&&<p className="inline-error" role="alert">{error}</p>}{notice&&<p className="inline-success" role="status">{notice}</p>}
     {!branchId?<p>Selecciona primero la sucursal de la venta.</p>:<>
       <label className="field"><span>Punto de cobro</span><select value={terminalId} disabled={busy} onChange={(event)=>selectTerminal(event.target.value)}><option value="">Selecciona una caja</option>{terminals.map((t)=><option key={t.id} value={t.id}>{t.name}{t.occupied?` · Abierta por ${t.responsible}`:" · Disponible"}</option>)}</select></label>

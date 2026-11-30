@@ -1,17 +1,14 @@
 "use client";
 
-import Icon from "@/components/ui/icon";
 import DiscountAuthorizationPanel from "./discount-authorization-panel";
-import { lensMountLabel, operationLabel } from "./pos-form-model";
+import { lensMountLabel, operationLabel, quotationExpired } from "./pos-form-model";
 import PosPaymentPanel from "./pos-payment-panel";
 import PosPrescriptionPanel from "./pos-prescription-panel";
 
-export default function PosTicketPanel({ model }) {
+export default function PosTicketPanel({ model, onQuotation }) {
   const {
     canEdit,
     canSell,
-    cancelQuotation,
-    cancelReason,
     checkoutBlockedReason,
     discountAuthorization,
     discountCents,
@@ -21,33 +18,37 @@ export default function PosTicketPanel({ model }) {
     lines,
     money,
     notice,
-    offersPrescriptionAttachment,
     opticalAdditions,
     pending,
     quantity,
     sale,
     saveOperation,
-    setCancelReason,
     setDiscountAuthorization,
     setDiscountCents,
     setDiscountReason,
     subtotal,
     total,
   } = model;
+  const quote = sale?.isQuotation || sale?.status === "QUOTATION";
+  const draft = !sale || (sale.status === "QUOTATION" && !quotationExpired(sale));
 
   return (
-    <aside className="app-card pos-ticket">
+    <aside className="app-card pos-ticket" id="pos-ticket" tabIndex={-1}>
       <div className="ticket-head">
         <div>
-          <p className="eyebrow">{sale?.status === "PENDING" ? "Cobrar" : "Revisar venta"}</p>
-          <h2>{sale ? `Venta N.º ${sale.saleNumber}` : "Nueva venta"}</h2>
+          <p className="eyebrow">{sale?.status === "PENDING" ? "Cobro" : sale?.status === "PAID" ? "Operación finalizada" : "Ticket"}</p>
+          <h2>{sale ? `${quote ? "Cotización" : "Venta"} N.º ${sale.saleNumber}` : "Nueva venta"}</h2>
         </div>
         {sale && <span className="status-chip">{operationLabel(sale)}</span>}
       </div>
+      {quote && <button className="text-button pos-open-quote" type="button" disabled={pending} onClick={() => onQuotation(sale.id)}>Ver cotización guardada</button>}
+      {!sale && (model.hasPausedTicket || (lines.length > 0)) && <div className="pos-ticket-links">
+        {lines.length > 0 && <button className="text-button" disabled={pending} type="button" onClick={model.pauseTicket}>Pausar ticket</button>}
+        {model.hasPausedTicket && <button className="text-button" disabled={pending} type="button" onClick={model.resumeTicket}>Recuperar ticket pausado</button>}
+      </div>}
       <div className="ticket-lines">
         {lines.length === 0 ? (
           <div className="ticket-empty">
-            <Icon name="receipt" size={32} />
             <p>Agrega productos para comenzar.</p>
           </div>
         ) : (
@@ -100,16 +101,12 @@ export default function PosTicketPanel({ model }) {
           </div>
         ))}
       </div>
-      {!offersPrescriptionAttachment && lines.length > 0 && (
-        <p className="prescription-hint">
-          La montura se puede vender sola. Puedes adjuntar una receta solo si
-          corresponde.
-        </p>
-      )}
-      {(!sale || sale.status === "QUOTATION") ? <PosPrescriptionPanel model={model} />
+      {draft ? <PosPrescriptionPanel model={model} />
         : sale.prescription ? <p>Receta interna vinculada · Versión {sale.prescription.version}</p>
           : sale.externalPrescription && <p>Receta externa vinculada.</p>}
-      <div className="discount-box">
+      {draft && lines.length > 0 && <details className="pos-discount" open={Number(discountCents) > 0 || undefined}>
+        <summary>Descuento</summary>
+        <div className="discount-box">
         <label className="field">
           <span>Descuento manual (CLP)</span>
           <input
@@ -162,7 +159,8 @@ export default function PosTicketPanel({ model }) {
             )}
           </>
         )}
-      </div>
+        </div>
+      </details>}
       <dl className="ticket-totals">
         <div>
           <dt>Subtotal</dt>
@@ -189,7 +187,8 @@ export default function PosTicketPanel({ model }) {
           {notice}
         </p>
       )}
-      {canEdit && (
+      {pending && <p className="pos-progress" role="status">Procesando operación…</p>}
+      {draft && (
         <div className="ticket-operation-actions">
           <button
             className="app-button app-button--primary ticket-action"
@@ -197,7 +196,6 @@ export default function PosTicketPanel({ model }) {
             onClick={() => saveOperation("SALE")}
             type="button"
           >
-            <Icon name="check" size={16} />{" "}
             {sale ? "Confirmar y cobrar" : "Continuar al cobro"}
           </button>
           <button
@@ -206,34 +204,12 @@ export default function PosTicketPanel({ model }) {
             onClick={() => saveOperation("QUOTATION")}
             type="button"
           >
-            <Icon name="file" size={16} />{" "}
             {sale ? "Guardar cotización" : "Crear cotización"}
           </button>
         </div>
       )}
-      {canEdit && checkoutBlockedReason && (
+      {draft && lines.length > 0 && checkoutBlockedReason && (
         <p className="prescription-hint">{checkoutBlockedReason}</p>
-      )}
-      {sale?.status === "QUOTATION" && (
-        <div className="quotation-cancel">
-          <label className="field">
-            <span>Motivo para cancelar</span>
-            <input
-              maxLength="500"
-              onChange={(event) => setCancelReason(event.target.value)}
-              placeholder="Motivo de cancelación"
-              value={cancelReason}
-            />
-          </label>
-          <button
-            className="app-button app-button--soft"
-            disabled={pending || !cancelReason.trim()}
-            onClick={cancelQuotation}
-            type="button"
-          >
-            Cancelar cotización
-          </button>
-        </div>
       )}
       <PosPaymentPanel key={`${sale?.id}:${sale?.paidCents}`} model={model} />
     </aside>

@@ -31,14 +31,7 @@ export default function PosPrescriptionPanel({ model }) {
     <>
       {offersPrescriptionAttachment && (
         <div className="prescription-field pos-prescription">
-          <div className="prescription-heading">
-            <strong>Receta opcional para esta venta</strong>
-            <p>
-              La venta puede continuar sin receta. Si la adjuntas, selecciona
-              una interna o ingresa una externa manualmente o con imagen.
-            </p>
-          </div>
-          <label className="field">
+          <label className="pos-recipe-toggle">
             <span>¿Deseas adjuntar una receta?</span>
             <input
               checked={attachPrescription}
