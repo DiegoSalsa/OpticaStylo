@@ -6,7 +6,6 @@ loadProjectEnvironment();
 
 const { PERMISSIONS } = await import("../src/auth/permissions.js");
 const { prisma, disconnectPrisma } = await import("../src/db/prisma.js");
-const { configureStaffBranch } = await import("../src/repositories/user-repository.js");
 const { createUser, updateUser } = await import("../src/services/user-service.js");
 
 const email = (process.env.POS_SALES_EMAIL ?? "ventas.pos@opticastylo.cl")
@@ -46,9 +45,9 @@ try {
   const input = { email, firstName: "Ventas", lastName: "POS", password };
   let user;
   if (existing) {
-    user = await updateUser(existing.id, { ...input, isActive: true }, actor);
-    const membership = user.branchAssignments.find((entry) => entry.branchId === selected);
-    await configureStaffBranch(existing.id, selected, [...new Set([...(membership?.roles ?? []), "SALES"])], admin.id);
+    user = await updateUser(existing.id, { ...input, branchId: selected, roles: ["SALES"], isActive: true }, actor, {
+      renewDedicatedSalesAccount: true,
+    });
   } else {
     user = await createUser({ ...input, branchId: selected, roles: ["SALES"] }, actor);
   }

@@ -56,7 +56,7 @@ export async function findActiveSessionByTokenHash(tokenHash) {
   ])];
   return {
     activeBranchId, email: session.users.email, expiresAt: session.expires_at, permissions, roles,
-    sessionId: session.id, userId: session.user_id,
+    sessionBranchId: storedBranch, sessionId: session.id, userId: session.user_id,
   };
 }
 

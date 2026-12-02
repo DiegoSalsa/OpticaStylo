@@ -85,6 +85,7 @@ export default function CustomersPage() {
     setStatus("saving");
     setNotice(null);
     const payload = {
+      ...(actor?.activeBranchId && { branchId: actor.activeBranchId }),
       expectedVersion:form.version,
       address: form.address,
       email: form.email,

@@ -114,7 +114,7 @@ export async function updatePatient(
       normalizedPatientId,
       patientData,
       actor.userId,
-      ...(dependencies.updatePatientWithGuardian ? [] : [actor]),
+      ...(dependencies.updatePatientWithGuardian ? [] : [actor, input.branchId]),
     );
 
     if (!patient) {

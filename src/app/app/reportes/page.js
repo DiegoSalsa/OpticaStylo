@@ -46,7 +46,8 @@ const monthAgo = () => {
 };
 
 function csvValue(value) {
-  const text = String(value ?? "");
+  const raw = String(value ?? "");
+  const text = typeof value === "string" && /^\s*[=+@-]/.test(raw) ? "'" + raw : raw;
   // El archivo usa punto y coma: proteger ese separador y los saltos evita desplazar columnas.
   return /[";\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }

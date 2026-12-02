@@ -1,3 +1,4 @@
+import { assertOperationSession } from "../auth/operation-session.js";
 import { staffPermissionScope } from "../auth/branch-role-access.js";
 import { PERMISSIONS } from "../auth/permissions.js";
 import { prisma } from "../db/prisma.js";
@@ -10,11 +11,14 @@ function mapGrant(row) {
   };
 }
 
-export async function createDiscountAuthorizationGrant(grant) {
-  return mapGrant(await prisma.discount_authorization_grants.create({ data: {
-    amount_cents: grant.amountCents, authorized_by: grant.authorizedBy, branch_id: grant.branchId,
-    expires_at: grant.expiresAt, reason: grant.reason, requested_by: grant.requestedBy,
-  } }));
+export async function createDiscountAuthorizationGrant(grant, actor) {
+  return prisma.$transaction(async (client) => {
+    await assertOperationSession(actor, client);
+    return mapGrant(await client.discount_authorization_grants.create({ data: {
+      amount_cents: grant.amountCents, authorized_by: grant.authorizedBy, branch_id: grant.branchId,
+      expires_at: grant.expiresAt, reason: grant.reason, requested_by: grant.requestedBy,
+    } }));
+  });
 }
 
 export async function lockDiscountAuthorizationWithClient(client, { amountCents, authorizationId, reason, requestedBy, branchId }) {
@@ -26,6 +30,7 @@ export async function lockDiscountAuthorizationWithClient(client, { amountCents,
     },
   });
   if (!row || !branchId) return null;
+  await client.$queryRaw`SELECT id FROM users WHERE id=${row.authorized_by}::uuid FOR SHARE`;
   const authorizer = await client.users.findFirst({
     where: { id: row.authorized_by, is_active: true, ...staffPermissionScope(PERMISSIONS.SALES_DISCOUNTS_AUTHORIZE, branchId) },
     select: { id: true },

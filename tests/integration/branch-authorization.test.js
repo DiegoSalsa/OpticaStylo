@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { after, before, test } from "node:test";
 import { connectEvaluationDatabase, requireEvaluationDatabase } from "../../scripts/evaluation-support/evaluation-data.js";
 import { fixtureRut } from "../../scripts/evaluation-support/rut-fixture.js";
@@ -341,4 +343,136 @@ test("revocar rol o sede surte efecto durante la sesión y preserva el historial
   assert.deepEqual(members(remaining.branches), [branch.B]);
   assert.equal(remaining.activeBranchId, branch.B);
   await get(people.dual, "/api/inventory" + query({ branchId: branch.A }), 403);
+});
+
+test("Ventas recibe estadísticas de clientes limitadas a la sede activa", async () => {
+  const scoped = (await get(people.sales, "/api/reports/customers" + query({ branchId: branch.A }))).data;
+  const global = (await get(people.admin, "/api/reports/customers")).data;
+  const related = await database.customers.count({ where: { OR: [
+    { customer_branches: { some: { branch_id: branch.A } } },
+    { sales: { some: { branch_id: branch.A } } },
+  ] } });
+  assert.equal(scoped.scope, "AUTHORIZED_BRANCHES");
+  assert.equal(scoped.registeredCustomers, related);
+  assert.equal(scoped.newCustomers, related);
+  assert.ok(global.registeredCustomers > scoped.registeredCustomers);
+  await get(people.sales, "/api/reports/customers" + query({ branchId: branch.B }), 403);
+});
+
+test("la persona que registra la asignación no puede otorgarse la ficha", async () => {
+  const operator = await session(people.dual, branch.B);
+  const patientId = records.C.patient.id;
+  await database.patient_branches.create({ data: { patient_id: patientId, branch_id: branch.B } });
+  await database.user_branch_roles.create({ data: { user_id: people.dual.id, branch_id: branch.B, role_code: "SALES" } });
+  const path = "/api/clinical-care-assignments";
+  try {
+    const candidates = (await get(operator, path + query({ branchId: branch.B, options: "true" }))).data;
+    assert.ok(!candidates.some(({ id }) => id === operator.id));
+    const denied = await request(path, { actor: operator, method: "POST", status: 403,
+      body: { branchId: branch.B, patientId, professionalId: operator.id, reason: "Prueba sintética", confirmPatient: true } });
+    assert.equal(denied.error.code, "CARE_SELF_ASSIGNMENT_DENIED");
+    await get(operator, url("patients", patientId) + "/medical-record", 403);
+  } finally {
+    await database.user_branch_roles.deleteMany({ where: { user_id: operator.id, branch_id: branch.B, role_code: "SALES" } });
+  }
+});
+
+test("la edición de antecedentes y la nueva atención conservan la sucursal del borrador", async () => {
+  const clinician = await session(people.mixed, branch.B);
+  await database.user_branch_roles.create({ data: {
+    user_id: clinician.id, branch_id: branch.A, role_code: "CLINICAL_PROFESSIONAL",
+  } });
+  const patientId = records.C.patient.id;
+  for (const branchId of [branch.A, branch.B]) {
+    await database.patient_branches.upsert({ where: { patient_id_branch_id: { patient_id: patientId, branch_id: branchId } },
+      create: { patient_id: patientId, branch_id: branchId }, update: {} });
+    await database.clinical_care_assignments.create({ data: {
+      patient_id: patientId, professional_id: clinician.id, assigned_by: people.admin.id, branch_id: branchId, reason: "Prueba sintética",
+    } });
+  }
+  const path = url("patients", patientId) + "/medical-record";
+  assert.equal((await get(clinician, path)).data.branchId, branch.B);
+  await choose(clinician, branch.A);
+  const record = { expectedRevision: 0, allergies: "Dato sintético del borrador en B" };
+  await request(path, { actor: clinician, method: "PATCH", body: record, status: 400 });
+  const missed = await request(path, { actor: clinician, method: "PATCH", body: { ...record, branchId: branch.B }, status: 409 });
+  assert.equal(missed.error.code, "CLINICAL_BRANCH_CHANGED");
+  const encounterData = { patientId, branchId: branch.B, reasonForVisit: "Atención sintética con borrador en B" };
+  await request("/api/clinical-encounters", { actor: clinician, method: "POST", body: encounterData,
+    idempotency: "clinical-stale-branch", status: 409 });
+  assert.equal(await database.medical_records.count({ where: { patient_id: patientId, branch_id: branch.A } }), 0);
+  await choose(clinician, branch.B);
+  await request(path, { actor: clinician, method: "PATCH", body: { ...record, branchId: branch.B } });
+  const created = (await request("/api/clinical-encounters", { actor: clinician, method: "POST", body: encounterData,
+    idempotency: "clinical-original-branch", status: 201 })).data;
+  assert.equal(created.branchId, branch.B);
+  assert.equal(await database.medical_records.count({ where: { patient_id: patientId, branch_id: branch.B } }), 1);
+});
+
+test("una operación en espera no conserva permisos de caja después de revocarlos", async () => {
+  const supervisor = await session(people.manager, branch.A);
+  const cash = await database.cash_register_sessions.findFirstOrThrow({ where: { branch_id: branch.A, status: "OPEN" } });
+  let unlock;
+  let lockAcquired;
+  const waitForRelease = new Promise((resolve) => { unlock = resolve; });
+  const acquired = new Promise((resolve) => { lockAcquired = resolve; });
+  const lock = database.$transaction(async (client) => {
+    await client.$queryRaw`SELECT id FROM cash_register_sessions WHERE id=${cash.id}::uuid FOR UPDATE`;
+    lockAcquired();
+    await waitForRelease;
+  }, { timeout: 15_000 });
+  await Promise.race([lock, acquired]);
+  const movement = request(url("cash-register", cash.id) + "/movements", {
+    actor: supervisor, method: "POST", status: 401, idempotency: "test-revocation-while-waiting",
+    body: { movementType: "MANUAL_IN", amountCents: 300, reason: "Operación sintética en espera" },
+  }).then(() => null, (error) => error);
+
+  try {
+    let waiting = false;
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const [state] = await database.$queryRaw`SELECT EXISTS (
+        SELECT 1 FROM pg_stat_activity WHERE datname=current_database()
+          AND wait_event_type='Lock' AND query LIKE '%FROM cash_register_sessions%FOR UPDATE%'
+      ) AS waiting`;
+      if (state.waiting) { waiting = true; break; }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.ok(waiting, "El movimiento debe estar esperando el bloqueo de la caja.");
+    await request(url("users", supervisor.id), { actor: people.admin, method: "PATCH", status: 200,
+      body: { branchId: branch.A, roles: ["SALES"] } });
+  } finally {
+    unlock();
+    await lock;
+  }
+  assert.ifError(await movement);
+  assert.equal(await database.cash_register_movements.count({ where: { request_key: "test-revocation-while-waiting" } }), 0);
+});
+
+test("la renovación del POS rechaza cuentas con privilegios superiores y mantiene sus credenciales", async () => {
+  const beforeUser = await database.users.findUniqueOrThrow({ where: { id: people.admin.id } });
+  const runSales = async (email) => {
+    const child = spawn(process.execPath, ["scripts/create-sales-user.mjs"], {
+      env: { ...process.env, POS_SALES_EMAIL: email, POS_SALES_PASSWORD: password, POS_SALES_BRANCH_ID: branch.A },
+      stdio: "ignore",
+    });
+    return (await once(child, "exit"))[0];
+  };
+
+  assert.equal(await runSales(people.admin.email), 1);
+  assert.deepEqual(await database.users.findUniqueOrThrow({ where: { id: people.admin.id } }), beforeUser);
+  await get(people.admin, "/api/auth/me");
+  assert.equal(await runSales(people.otherSales.email), 0);
+  const renewed = await session(people.otherSales, branch.A);
+  assert.deepEqual((await get(renewed, "/api/auth/me")).data.roles, ["SALES"]);
+});
+
+test("una modificación de Agenda conserva su sucursal y su responsable", async () => {
+  const clinician = await session(people.dual, branch.B);
+  const endpoint = url("professionals", clinician.id) + "/schedule/blocks";
+  const block = { branchId: branch.B, startAt: at(19).toISOString(), endAt: at(20).toISOString(), reason: "Bloqueo sintético de B" };
+  await request(endpoint, { actor: clinician, method: "POST", body: { ...block, branchId: branch.A }, status: 403 });
+  const stored = (await request(endpoint, { actor: clinician, method: "POST", body: block, status: 201 })).data;
+  const actual = await database.professional_schedule_blocks.findUniqueOrThrow({ where: { id: stored.id } });
+  assert.equal(actual.branch_id, branch.B);
+  assert.equal(actual.created_by, clinician.id);
 });

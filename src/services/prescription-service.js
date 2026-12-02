@@ -122,6 +122,7 @@ export async function createPrescription(
     prescriptionData,
     actor.userId,
     dependencies.currentDate ?? new Date(),
+    ...(dependencies.createOrReplacePrescription ? [] : [actor]),
   );
 
   if (!result.prescription) {
@@ -144,7 +145,7 @@ export async function updatePrescription(
   const normalizedId = validatePrescriptionId(prescriptionId);
   if(!dependencies.updatePrescription){await requireClinicalProfessional(actor,PERMISSIONS.PRESCRIPTIONS_CREATE);const current=await findPrescriptionById(normalizedId);if(current)await getEncounter(current.encounterId,actor);}
   const changes = validateUpdatePrescriptionInput(input);
-  const result = await updateRepository(normalizedId, changes, actor.userId);
+  const result = await updateRepository(normalizedId, changes, actor.userId, ...(dependencies.updatePrescription ? [] : [actor]));
 
   if (!result.prescription) {
     convertRepositoryError(result.reason);

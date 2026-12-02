@@ -27,6 +27,13 @@ const responseRecord = record => ({
     ...metadata
   }) => metadata)
 });
+function clinicalWriteBranch(actor, branchId) {
+  if (!branchId) clinicalInvalid("Indique la sucursal donde se abrió la ficha.", "CLINICAL_BRANCH_REQUIRED", 400);
+  if (branchId !== actor.activeBranchId) {
+    clinicalInvalid("La sucursal activa cambió. Vuelva a la sucursal original o abra la ficha nuevamente.", "CLINICAL_BRANCH_CHANGED", 409);
+  }
+  return branchId;
+}
 async function requireAssignment(patientId, actor, branchId, statuses) {
   await assertClinicalBranchAccess(actor, branchId);
   if (!(await hasClinicalAssignment(patientId, actor.userId, statuses, undefined, branchId))) clinicalInvalid("No tiene asignación clínica para ese paciente.", "CLINICAL_ACCESS_NOT_ASSIGNED", 403);
@@ -39,6 +46,7 @@ export async function getMedicalRecord(patientId, actor, requestedBranch) {
   const record = await findMedicalRecordByPatientId(id, branchId);
   return {
     patientId: id,
+    branchId,
     record,
     revisions: record ? await listMedicalRecordRevisions(id, branchId) : []
   };
@@ -46,10 +54,12 @@ export async function getMedicalRecord(patientId, actor, requestedBranch) {
 export async function updateMedicalRecord(patientId, input, actor) {
   await requireClinicalProfessional(actor, "medical_records.write_assigned");
   const id = validateClinicalPatientId(patientId);
-  const branchId = await operationBranch(actor);
+  const branchId = clinicalWriteBranch(actor, input?.branchId);
   await requireAssignment(id, actor, branchId, ["CHECKED_IN", "COMPLETED"]);
   if (!Number.isSafeInteger(input?.expectedRevision) || input.expectedRevision < 0) clinicalInvalid("Indique la revisión de los antecedentes que está editando.");
-  return upsertMedicalRecord(id, validateMedicalRecordInput(input), actor.userId, input.expectedRevision, branchId);
+  const record = await upsertMedicalRecord(id, validateMedicalRecordInput(input), actor, input.expectedRevision, branchId);
+  if (!record) clinicalInvalid("No tiene asignación clínica para ese paciente.", "CLINICAL_ACCESS_NOT_ASSIGNED", 403);
+  return record;
 }
 export async function createEncounter(input, actor, {
   requestKey
@@ -57,9 +67,12 @@ export async function createEncounter(input, actor, {
   await requireClinicalProfessional(actor, "medical_records.write_assigned");
   const data = validateCreateEncounterInput(input);
   if (!requestKey && !data.appointmentId) clinicalInvalid("La atención sin reserva requiere un identificador de operación.", "IDEMPOTENCY_KEY_REQUIRED");
-  const branchId = data.appointmentId ? (await getAppointment(data.appointmentId, actor)).branchId : await operationBranch(actor);
+  const branchId = data.appointmentId
+    ? (await getAppointment(data.appointmentId, actor)).branchId
+    : clinicalWriteBranch(actor, input.branchId);
+  if (input.branchId && input.branchId !== branchId) clinicalInvalid("La cita pertenece a otra sucursal.", "CLINICAL_BRANCH_CHANGED", 409);
   await assertClinicalBranchAccess(actor, branchId);
-  const result = await createClinicalEncounter({ ...data, branchId }, actor.userId, requestKey);
+  const result = await createClinicalEncounter({ ...data, branchId }, actor, requestKey);
   if (!result.encounter) reasonError(result.reason);
   return responseRecord(await findClinicalEncounterById(result.encounter.id));
 }
@@ -154,7 +167,7 @@ export async function addEncounterAddendum(encounterId, input, actor, {
   if (!requestKey) clinicalInvalid("La adenda requiere un identificador de operación.", "IDEMPOTENCY_KEY_REQUIRED");
   const id = validateEncounterId(encounterId);
   await getEncounter(id, actor);
-  const result = await addClinicalEncounterAddendum(id, validateAddendumInput(input), actor.userId, requestKey);
+  const result = await addClinicalEncounterAddendum(id, validateAddendumInput(input), actor, requestKey);
   if (!result.addendum) reasonError(result.reason);
   return result.addendum;
 }

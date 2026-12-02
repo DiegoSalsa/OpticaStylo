@@ -250,6 +250,7 @@ export default function CommercialProfile({
           perform(async () => {
             await api(`/api/customers/${customerId}/preferences`, {
               expectedVersion: profile.customer.version,
+              branchId: actor?.activeBranchId ?? null,
               preferences: {
                 brands: preferences.brands.split(",").map(v => v.trim()).filter(Boolean),
                 models: preferences.models.split(",").map(v => v.trim()).filter(Boolean),

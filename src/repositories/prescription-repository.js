@@ -1,3 +1,5 @@
+import { assertOperationSession } from "../auth/operation-session.js";
+import { assertClinicalBranchAccess } from "../auth/clinical-branch.js";
 import { hasClinicalAssignment } from "./clinical-repository.js";
 import { prisma } from "../db/prisma.js";
 import {retryTransaction} from "../db/retry-transaction.js";
@@ -77,12 +79,14 @@ function prescriptionData(data) {
   };
 }
 
-export async function createOrReplacePrescription(encounterId, prescription, actorUserId, issuedAt) {
+export async function createOrReplacePrescription(encounterId, prescription, actorUserId, issuedAt, actor) {
   // Ejecutar las operaciones relacionadas en una transacción para evitar estados parciales
   return retryTransaction(prisma,async (client) => {
     await client.$queryRaw`SELECT id FROM clinical_encounters WHERE id=${encounterId}::uuid FOR UPDATE`;
     const encounter = await client.clinical_encounters.findUnique({ where: { id: encounterId } });
     if (!encounter) return { prescription: null, reason: "ENCOUNTER_NOT_FOUND" };
+    await assertOperationSession(actor, client);
+    if (actor) await assertClinicalBranchAccess(actor, encounter.branch_id, client);
     if (encounter.professional_id !== actorUserId || !await hasClinicalAssignment(encounter.patient_id, actorUserId, undefined, client, encounter.branch_id)) return { prescription: null, reason: "NOT_ASSIGNED" };
     const active = await client.optical_prescriptions.findFirst({
       where: { encounter_id: encounterId, status: "ACTIVE" },
@@ -108,7 +112,7 @@ export async function createOrReplacePrescription(encounterId, prescription, act
   }, { isolationLevel: "Serializable" });
 }
 
-export async function updatePrescription(prescriptionId, changes, actorUserId) {
+export async function updatePrescription(prescriptionId, changes, actorUserId, actor) {
   // Ejecutar las operaciones relacionadas en una transacción para evitar estados parciales
   return retryTransaction(prisma,async (client) => {
     const reference=await client.optical_prescriptions.findUnique({where:{id:prescriptionId},select:{encounter_id:true}});
@@ -118,6 +122,8 @@ export async function updatePrescription(prescriptionId, changes, actorUserId) {
       include: { clinical_encounters: true }, where: { id: prescriptionId },
     });
     if (!current) return { prescription: null, reason: "NOT_FOUND" };
+    await assertOperationSession(actor, client);
+    if (actor) await assertClinicalBranchAccess(actor, current.clinical_encounters.branch_id, client);
     if (current.clinical_encounters.professional_id !== actorUserId || !await hasClinicalAssignment(current.clinical_encounters.patient_id, actorUserId, undefined, client, current.clinical_encounters.branch_id)) return { prescription: null, reason: "NOT_ASSIGNED" };
     if (current.status !== "ACTIVE" || current.clinical_encounters.status !== "DRAFT") {
       return { prescription: null, reason: "IMMUTABLE" };

@@ -175,7 +175,7 @@ export async function grantDiscountAuthorization(input, actor, dependencies = {}
     expiresAt,
     reason: request.reason,
     requestedBy: actor.userId,
-  });
+  }, ...(dependencies.createDiscountAuthorizationGrant ? [] : [actor]));
 }
 
 export async function getSale(saleId, actor, dependencies = {}) {

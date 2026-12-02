@@ -1,4 +1,5 @@
 import { customerIdentityScope, identityBranchIds, operationBranch, patientIdentityScope } from "../auth/branch-identity.js";
+import { assertOperationSession } from "../auth/operation-session.js";
 import { prisma } from "../db/prisma.js";
 import { rutSearchValues } from "../utils/rut-search.js";
 import {findCustomerByNormalizedRut} from "./customer-identity.js";
@@ -24,6 +25,7 @@ function mapCustomer(row) {
 
 export async function createCustomer(customer, actorUserId, actor, requestedBranch) {
   return retryTransaction(prisma,async(client)=>{
+  await assertOperationSession(actor, client);
   const branchId = actor ? await operationBranch(actor, requestedBranch, { client, allowUnassigned: true }) : null;
   if (branchId && customer.patientId && !await client.patients.findFirst({ where: { id: customer.patientId, ...patientIdentityScope([branchId]) }, select: { id: true } })) {
     throw new AppError({ code: "PATIENT_NOT_FOUND", message: "No se encontró el paciente.", status: 404 });
@@ -74,11 +76,14 @@ export async function listCustomers({ page, pageSize, search }) {
   };
 }
 
-export async function updateCustomer(customerId, customer, actorUserId, expectedVersion, actor) {
+export async function updateCustomer(customerId, customer, actorUserId, expectedVersion, actor, requestedBranch) {
   return retryTransaction(prisma,async(client)=>{
   await client.$queryRaw`SELECT set_config('stylo.customer_actor',${actorUserId},true)`;
   await client.$queryRaw`SELECT id FROM customers WHERE id=${customerId}::uuid FOR UPDATE`;
-  const bounds = actor ? await identityBranchIds(actor, client) : null;
+  await assertOperationSession(actor, client);
+  const bounds = requestedBranch
+    ? [await operationBranch(actor, requestedBranch, { client })]
+    : actor ? await identityBranchIds(actor, client) : null;
   const existing = await client.customers.findFirst({ where: { id: customerId, ...customerIdentityScope(bounds) } });
   if (!existing) return null;
   if(expectedVersion!=null&&expectedVersion!==existing.record_version)throw new AppError({code:"CUSTOMER_VERSION_CONFLICT",message:"El cliente cambió en otra sesión. Recargue sus datos antes de guardar.",status:409});

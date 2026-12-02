@@ -1,3 +1,4 @@
+import { assertOperationSession } from "../auth/operation-session.js";
 import { clinicalRole } from "../auth/branch-role-access.js";
 import { retryTransaction } from "../db/retry-transaction.js";
 import { operationBranch, patientIdentityScope } from "../auth/branch-identity.js";
@@ -44,6 +45,10 @@ export async function clinicalPatients(query, actor) {
   if (search.length > 100 || !Number.isSafeInteger(page) || page < 1 || page > 100000) clinicalInvalid("La búsqueda o la página no es válida.");
   if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100) clinicalInvalid("El tamaño de página debe estar entre 1 y 100.");
   const branches = await clinicalBranchIds(actor);
+  const requestedBranch = query.get("branchId");
+  if (requestedBranch && !branches.includes(requestedBranch)) {
+    clinicalInvalid("La sucursal activa cambió. Vuelva a abrir la ficha en la sucursal correspondiente.", "CLINICAL_BRANCH_CHANGED", 409);
+  }
   const scope = careScope(actor.userId, branches);
   if (patientId) {
     const row = await prisma.patients.findFirst({
@@ -153,6 +158,7 @@ export async function getCareAssignments(query, actor) {
   if (query.get("options") === "true") {
     const rows = await prisma.professional_profiles.findMany({
       where: {
+        user_id: { not: actor.userId },
         users_professional_profiles_user_idTousers: {
           is_active: true, user_branches: { some: { branch_id: branchId, ...clinicalRole } },
         }
@@ -202,37 +208,32 @@ export async function assignCare(input, actor) {
   if (!reason) clinicalInvalid("Indique el motivo de la asignación o revocación.");
   if (input.action === "REVOKE") {
     const id = validateEncounterId(input.id);
-    const row = await prisma.clinical_care_assignments.findUnique({
-      where: {
-        id
-      }
+    return retryTransaction(prisma, async (client) => {
+      const row = await client.clinical_care_assignments.findUnique({
+        where: { id }, select: { branch_id: true, revoked_at: true },
+      });
+      if (!row?.branch_id) clinicalInvalid("No se encontró la asignación.", "CARE_ASSIGNMENT_NOT_FOUND", 404);
+      await assertOperationSession(actor, client);
+      await assertBranchAccess(actor, row.branch_id, client);
+      if (row.revoked_at) return { revoked: true };
+      await client.clinical_care_assignments.updateMany({
+        where: { id, revoked_at: null },
+        data: { revoked_at: new Date(), revoked_by: actor.userId, revoke_reason: reason },
+      });
+      return { revoked: true };
     });
-    if (!row?.branch_id) clinicalInvalid("No se encontró la asignación.", "CARE_ASSIGNMENT_NOT_FOUND", 404);
-    await assertBranchAccess(actor, row.branch_id);
-    if (row.revoked_at) return {
-      revoked: true
-    };
-    await prisma.clinical_care_assignments.updateMany({
-      where: {
-        id,
-        revoked_at: null
-      },
-      data: {
-        revoked_at: new Date(),
-        revoked_by: actor.userId,
-        revoke_reason: reason
-      }
-    });
-    return {
-      revoked: true
-    };
   }
+  if (!input.branchId) clinicalInvalid("Indique la sucursal de la atención.", "BRANCH_REQUIRED", 400);
   if (input.confirmPatient !== true) clinicalInvalid("Confirme que verificó la identidad del paciente y la atención solicitada.");
   const patientId = validatePatientId(input.patientId),
     professionalId = validateEncounterId(input.professionalId);
   const branchId = await operationBranch(actor, input.branchId);
+  if (professionalId === actor.userId) {
+    clinicalInvalid("Otro responsable autorizado debe registrar su asignación clínica.", "CARE_SELF_ASSIGNMENT_DENIED", 403);
+  }
   try {
     return await retryTransaction(prisma, async (client) => {
+      await assertOperationSession(actor, client);
       await assertBranchAccess(actor, branchId, client);
       await requireProfessionalBranch(professionalId, branchId, client, { lock: true });
       const patient = await client.patients.findFirst({

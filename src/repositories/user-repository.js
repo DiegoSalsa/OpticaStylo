@@ -1,6 +1,7 @@
 import { assertBranchAccess, authorizedBranchIds, branchAccessDenied } from "../auth/branch-access.js";
 import { BRANCH_ROLES, staffPermissionScope, USER_ROLES_RELATION as roleRelation } from "../auth/branch-role-access.js";
 import { assertProfessionalExit, lockProfessionalEligibility } from "../auth/clinical-branch.js";
+import { assertOperationSession } from "../auth/operation-session.js";
 import { ROLES } from "../auth/roles.js";
 import { prisma } from "../db/prisma.js";
 import { retryTransaction } from "../db/retry-transaction.js";
@@ -65,6 +66,7 @@ async function insertUserWithRoles(client, userData, assignedBy) {
 
 export async function createUserWithRoles(userData, assignedBy, actor) {
   return retryTransaction(prisma, async (client) => {
+    await assertOperationSession(actor, client);
     if (actor && userData.branchId) await assertBranchAccess(actor, userData.branchId, client);
     return insertUserWithRoles(client, userData, assignedBy);
   }, { isolationLevel: "Serializable" });
@@ -113,8 +115,9 @@ async function replaceBranchRoles(client, userId, branchId, roles, assignedBy) {
   return Boolean(added.length || removed.length);
 }
 
-export async function configureStaffBranch(userId, branchId, roles, assignedBy) {
+export async function configureStaffBranch(userId, branchId, roles, assignedBy, actor) {
   return retryTransaction(prisma, async (client) => {
+    await assertOperationSession(actor, client);
     await lockProfessionalEligibility(client, userId, true);
     const user = await client.users.findUnique({ where: { id: userId }, select: { is_active: true } });
     if (!user || !user.is_active && roles.length) {
@@ -124,7 +127,10 @@ export async function configureStaffBranch(userId, branchId, roles, assignedBy) 
     if (roles.length) {
       await client.user_branches.upsert({ where: { user_id_branch_id: scope }, create: scope, update: {} });
     }
-    await replaceBranchRoles(client, userId, branchId, roles, assignedBy);
+    const rolesChanged = await replaceBranchRoles(client, userId, branchId, roles, assignedBy);
+    if (roles.length && rolesChanged) await client.user_sessions.updateMany({
+      where: { user_id: userId, revoked_at: null }, data: { revoked_at: new Date() },
+    });
     if (!roles.length) await client.user_branches.deleteMany({ where: scope });
     // La sesión vuelve a consultar los permisos en cada solicitud. Limpiar el
     // contexto retirado permite mantener abiertas sesiones de otras sedes.
@@ -137,11 +143,15 @@ export async function configureStaffBranch(userId, branchId, roles, assignedBy) 
 
 export async function updateUserWithRoles(userId, userData, actorUserId, actor) {
   return retryTransaction(prisma, async (client) => {
+    await assertOperationSession(actor, client);
     const allowed = actor ? await authorizedBranchIds(actor, client) : null;
     await lockProfessionalEligibility(client, userId, true);
     const row = await findStaff(client, userId, allowed);
     if (!row) return { reason: "USER_NOT_FOUND", user: null };
     const current = mapUser(row);
+    if (userData.renewDedicatedSalesAccount && current.roles.some((role) => role !== ROLES.SALES)) {
+      throw new AppError({ code: "POS_ACCOUNT_NOT_DEDICATED", message: "La renovación de POS exige una cuenta dedicada de ventas.", status: 409 });
+    }
     const profileChanged = Boolean(userData.passwordHash) || ["email", "firstName", "lastName", "isActive"].some((field) => userData[field] !== current[field]);
     if (profileChanged && allowed && current.branchAssignments.some(({ branchId }) => !allowed.includes(branchId))) throw branchAccessDenied();
     if (userData.branchId) await assertBranchAccess(actor, userData.branchId, client);
@@ -156,7 +166,10 @@ export async function updateUserWithRoles(userId, userData, actorUserId, actor) 
     }
     let rolesChanged = false;
     if (userData.changeRoles && userData.branchId) {
-      if (!current.branchAssignments.some(({ branchId }) => branchId === userData.branchId)) throw branchAccessDenied();
+      if (!current.branchAssignments.some(({ branchId }) => branchId === userData.branchId)) {
+        if (!userData.renewDedicatedSalesAccount) throw branchAccessDenied();
+        await client.user_branches.create({ data: { user_id: userId, branch_id: userData.branchId } });
+      }
       rolesChanged = await replaceBranchRoles(client, userId, userData.branchId, userData.roles, actorUserId);
     }
     if (updatesGlobalRole) {

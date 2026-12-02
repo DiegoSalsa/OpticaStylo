@@ -85,7 +85,7 @@ export async function replaceProfessionalSchedule(
   await requireProfessional(normalizedId, findRepository);
 
   const days = validateWeeklyScheduleInput(input);
-  return saveRepository(normalizedId, days, ...await scheduleBranch(actor, normalizedId, input?.branchId, dependencies.saveWeeklySchedule));
+  return saveRepository(normalizedId, days, ...await scheduleBranch(actor, normalizedId, input?.branchId, dependencies.saveWeeklySchedule), ...(dependencies.saveWeeklySchedule ? [] : [actor]));
 }
 
 export async function getProfessionalOverrides(
@@ -134,7 +134,7 @@ export async function setProfessionalOverride(
   const normalizedDate = validateDateOnly(date);
   const override = validateScheduleOverrideInput(input);
 
-  return upsertRepository(normalizedId, normalizedDate, override, actor.userId, ...await scheduleBranch(actor, normalizedId, input?.branchId, dependencies.upsertScheduleOverride));
+  return upsertRepository(normalizedId, normalizedDate, override, actor.userId, ...await scheduleBranch(actor, normalizedId, input?.branchId, dependencies.upsertScheduleOverride), ...(dependencies.upsertScheduleOverride ? [] : [actor]));
 }
 
 // Eliminar o cancelar delete profesional override de forma controlada y consistente
@@ -150,7 +150,7 @@ export async function deleteProfessionalOverride(
 
   requireScheduleManagement(actor, normalizedId);
   const normalizedDate = validateDateOnly(date);
-  const removed = await removeRepository(normalizedId, normalizedDate, ...await scheduleBranch(actor, normalizedId, dependencies.branchId, dependencies.removeScheduleOverride));
+  const removed = await removeRepository(normalizedId, normalizedDate, ...await scheduleBranch(actor, normalizedId, dependencies.branchId, dependencies.removeScheduleOverride), ...(dependencies.removeScheduleOverride ? [] : [actor]));
 
   if (!removed) {
     throw new AppError({
@@ -176,7 +176,7 @@ export async function createProfessionalScheduleBlock(
   await requireProfessional(normalizedId, findRepository);
 
   const block = validateCreateScheduleBlockInput(input, dependencies.currentDate);
-  const result = await createRepository(normalizedId, block, actor.userId, ...await scheduleBranch(actor, normalizedId, input?.branchId, dependencies.createScheduleBlock));
+  const result = await createRepository(normalizedId, block, actor.userId, ...await scheduleBranch(actor, normalizedId, input?.branchId, dependencies.createScheduleBlock), ...(dependencies.createScheduleBlock ? [] : [actor]));
 
   if (result.conflict === "APPOINTMENT") {
     throw new AppError({
@@ -229,7 +229,7 @@ export async function deleteProfessionalScheduleBlock(
 
   requireScheduleManagement(actor, normalizedId);
   const normalizedBlockId = validateScheduleBlockId(blockId);
-  const removed = await removeRepository(normalizedId, normalizedBlockId, ...await scheduleBranch(actor, normalizedId, dependencies.branchId, dependencies.removeScheduleBlock));
+  const removed = await removeRepository(normalizedId, normalizedBlockId, ...await scheduleBranch(actor, normalizedId, dependencies.branchId, dependencies.removeScheduleBlock), ...(dependencies.removeScheduleBlock ? [] : [actor]));
 
   if (!removed) {
     throw new AppError({

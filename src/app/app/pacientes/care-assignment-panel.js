@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { readResponse } from "@/components/internal/internal-shell";
 export default function CareAssignmentPanel({
-  patientId
+  patientId, branchId
 }) {
   const [options, setOptions] = useState([]),
     [rows, setRows] = useState([]),
@@ -12,9 +12,11 @@ export default function CareAssignmentPanel({
     [confirmed, setConfirmed] = useState(false),
     [busy, setBusy] = useState(false),
     [notice, setNotice] = useState("");
+  const assignmentPath = "/api/clinical-care-assignments";
+  const assignmentQuery = new URLSearchParams({ patientId, branchId }).toString();
   useEffect(() => {
     let active = true;
-    Promise.all([fetch("/api/clinical-care-assignments?options=true").then(readResponse), fetch(`/api/clinical-care-assignments?patientId=${patientId}`).then(readResponse)]).then(([o, r]) => {
+    Promise.all([fetch(`${assignmentPath}?options=true&branchId=${branchId}`).then(readResponse), fetch(`${assignmentPath}?${assignmentQuery}`).then(readResponse)]).then(([o, r]) => {
       if (active) {
         setOptions(o);
         setRows(r);
@@ -25,14 +27,14 @@ export default function CareAssignmentPanel({
     return () => {
       active = false;
     };
-  }, [patientId]);
+  }, [assignmentQuery, branchId]);
   async function submit(e, row) {
     e.preventDefault();
     if (busy) return;
     setBusy(true);
     setNotice("");
     try {
-      await readResponse(await fetch("/api/clinical-care-assignments", {
+      await readResponse(await fetch(assignmentPath, {
         method: "POST",
         headers: {
           "Content-Type": "application/json"
@@ -42,13 +44,14 @@ export default function CareAssignmentPanel({
           id: row.id,
           reason
         } : {
+          branchId,
           patientId,
           professionalId,
           reason,
           confirmPatient: confirmed
         })
       }));
-      setRows(await readResponse(await fetch(`/api/clinical-care-assignments?patientId=${patientId}`)));
+      setRows(await readResponse(await fetch(`${assignmentPath}?${assignmentQuery}`)));
       setReason("");
       setConfirmed(false);
       setNotice(row ? "Asignación revocada." : "Atención asignada al profesional.");
@@ -60,7 +63,7 @@ export default function CareAssignmentPanel({
   }
   return <section className="app-card">
   <h2>Asignación de atención presencial</h2>
-  <p>Verifique la identidad por RUT y la atención solicitada. Esta gestión concede acceso al profesional seleccionado.</p>
+  <p>Verifique la identidad por RUT y la atención solicitada. La asignación debe registrarla otro responsable y concede acceso al profesional seleccionado.</p>
   {notice && <p role="status">{notice}</p>}
   <form onSubmit={submit}>
     <label className="field"><span>Profesional clínico</span><select value={professionalId} required onChange={e => setProfessionalId(e.target.value)}><option value="">Seleccione</option>{options.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}</select></label>

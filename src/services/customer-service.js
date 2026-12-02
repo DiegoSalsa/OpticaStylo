@@ -89,7 +89,7 @@ export async function updateCustomer(customerId, input, actor, dependencies = {}
   const data = validateUpdateCustomerInput(input, current);
   try {
     if(input.expectedVersion!=null&&(!Number.isSafeInteger(input.expectedVersion)||input.expectedVersion<1))throw new AppError({code:"INVALID_CUSTOMER_VERSION",message:"La versión del cliente no es válida.",status:400});
-    const customer = await (dependencies.updateCustomer ?? updateCustomerRepository)(id, data, actor.userId, input.expectedVersion, ...(dependencies.updateCustomer ? [] : [actor]));
+    const customer = await (dependencies.updateCustomer ?? updateCustomerRepository)(id, data, actor.userId, input.expectedVersion, ...(dependencies.updateCustomer ? [] : [actor, input.branchId]));
     if (!customer) notFound();
     return customer;
   } catch (error) {

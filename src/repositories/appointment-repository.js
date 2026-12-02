@@ -1,5 +1,6 @@
 import { requireProfessionalBranch } from "../auth/clinical-branch.js";
 import { hasGlobalBranchAccess } from "../auth/permissions.js";
+import { assertOperationSession } from "../auth/operation-session.js";
 import { assertBranchAccess } from "../auth/branch-access.js";
 import { patientIdentityScope } from "../auth/branch-identity.js";
 import { AppError } from "../utils/app-error.js";
@@ -136,6 +137,7 @@ export async function createAppointment(appointmentData, actorUserId, options = 
   // Una carrera serializable debe volver a comprobar el cupo y devolver el conflicto de dominio.
   return retryTransaction(prisma, async (client) => {
     if (options.actor) {
+      await assertOperationSession(options.actor, client);
       await assertBranchAccess(options.actor, appointmentData.branchId, client);
       await requireProfessionalBranch(appointmentData.professionalId, appointmentData.branchId, client, { lock: true, bookable: true });
       if (!await client.patients.findFirst({ where: { id: appointmentData.patientId, ...patientIdentityScope([appointmentData.branchId]) }, select: { id: true } })) {
@@ -227,6 +229,7 @@ export async function createPublicBooking(bookingData, options = {}) {
 
 async function requireAppointmentWriteScope(client, current, actor) {
   if (!actor) return;
+  await assertOperationSession(actor, client);
   if (current.branch_id || !hasGlobalBranchAccess(actor)) await assertBranchAccess(actor, current.branch_id, client);
 }
 

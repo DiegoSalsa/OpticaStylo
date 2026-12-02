@@ -7,6 +7,7 @@ import { retryTransaction } from "../db/retry-transaction.js";
 import { customerIdentityScope, patientIdentityScope } from "../auth/branch-identity.js";
 import { hasGlobalBranchAccess } from "../auth/permissions.js";
 import { externalPrescriptionScope } from "./external-prescription-repository.js";
+import { assertOperationSession } from "../auth/operation-session.js";
 import { assertSaleBranch } from "../auth/sale-branch-access.js";
 import { QUOTATION_EMAIL } from "../utils/quotation-data.js";
 import { assertBranch, inventoryBranchAccess, reserveSaleInventory, settleSaleInventory } from "./inventory-repository.js";
@@ -352,6 +353,7 @@ export async function createSale(draft, actorUserId, options = {}) {
   // Ejecutar las operaciones relacionadas en una transacción para evitar estados parciales
   return retryTransaction(prisma, async (client) => {
     if (options.actor) {
+      await assertOperationSession(options.actor, client);
       await inventoryBranchAccess(options.actor, draft.branchId, client);
       await assertBranch(client, draft.branchId);
     }

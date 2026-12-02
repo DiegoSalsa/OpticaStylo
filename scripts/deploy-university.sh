@@ -114,7 +114,16 @@ npm run build
 
 # El baseline de una base existente exige una auditoría y autorización separadas.
 # Nunca modificar historiales automáticamente como reacción a P3005.
-npm run db:audit || fallar "Estructura o historial sin conciliar: despliegue bloqueado."
+auditoria_db="$(npm run --silent db:audit)" || fallar "Estructura o historial sin conciliar: despliegue bloqueado."
+printf '%s\n' "$auditoria_db"
+corte_roles_pendiente="$(printf '%s\n' "$auditoria_db" | node -e '
+  const audit = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+  if (!Array.isArray(audit.pending)) throw new Error("Auditoría sin lista de migraciones.");
+  console.log(audit.status !== "EMPTY" && audit.pending.includes("20261202001000_branch_roles") ? "si" : "no");
+')" || fallar "No se pudo comprobar la compatibilidad del corte."
+if [[ "$corte_roles_pendiente" == "si" ]]; then
+  fallar "El cambio de roles por sucursal requiere el corte coordinado de aplicación y base."
+fi
 npm run db:migrate || fallar "Prisma Migrate no pudo actualizar la base de datos."
 
 # Conservar la release activa para poder restaurarla si el arranque o el health check fallan
@@ -123,17 +132,23 @@ if [[ -L "$ruta_actual" ]]; then
   ruta_anterior="$(realpath "$ruta_actual")"
 fi
 
+restaurar_release_compatible() {
+  if [[ -n "$ruta_anterior" && -f "$ruta_anterior/prisma/migrations/20261202001000_branch_roles/migration.sql" ]]; then
+    ln -sfn "$ruta_anterior" "$ruta_aplicacion/current.new"
+    mv -Tf "$ruta_aplicacion/current.new" "$ruta_actual"
+    pm2 startOrReload "$ruta_actual/deploy/ecosystem.config.cjs" --update-env || true
+  else
+    pm2 stop optica-stylo || true
+  fi
+}
+
 # Cambiar el enlace current de forma atómica para que los lectores nunca vean una ruta parcial
 ln -sfn "$ruta_version" "$ruta_aplicacion/current.new"
 mv -Tf "$ruta_aplicacion/current.new" "$ruta_actual"
 
 # Recargar PM2 con la configuración de la release recién activada
 if ! pm2 startOrReload "$ruta_actual/deploy/ecosystem.config.cjs" --update-env; then
-  if [[ -n "$ruta_anterior" && -d "$ruta_anterior" ]]; then
-    ln -sfn "$ruta_anterior" "$ruta_aplicacion/current.new"
-    mv -Tf "$ruta_aplicacion/current.new" "$ruta_actual"
-    pm2 startOrReload "$ruta_actual/deploy/ecosystem.config.cjs" --update-env || true
-  fi
+  restaurar_release_compatible
   fallar "PM2 no pudo iniciar la nueva versión."
 fi
 
@@ -143,14 +158,8 @@ if ! curl --fail --silent --show-error \
   --retry-delay 2 \
   --retry-connrefused \
   "http://127.0.0.1:$puerto/api/health" >/dev/null; then
-  if [[ -n "$ruta_anterior" && -d "$ruta_anterior" ]]; then
-    ln -sfn "$ruta_anterior" "$ruta_aplicacion/current.new"
-    mv -Tf "$ruta_aplicacion/current.new" "$ruta_actual"
-    pm2 startOrReload "$ruta_actual/deploy/ecosystem.config.cjs" --update-env || true
-  else
-    pm2 stop optica-stylo || true
-  fi
-  fallar "La comprobación de salud falló y se restauró la versión anterior cuando estaba disponible."
+  restaurar_release_compatible
+  fallar "La comprobación de salud falló y se restauró una versión anterior compatible o se detuvo el servicio."
 fi
 
 # Persistir la configuración de procesos y anunciar la revisión desplegada

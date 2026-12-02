@@ -98,6 +98,7 @@ export default function PatientsPage() {
     setStatus("saving");
     setNotice(null);
     const payload = {
+      ...(actor?.activeBranchId && { branchId: actor.activeBranchId }),
       address: form.address,
       birthDate: form.birthDate,
       email: form.email,
@@ -440,7 +441,9 @@ export default function PatientsPage() {
           )}
         </section>
       </div>
-      {selectedId && status !== "loading-detail" && actor?.permissions.includes("medical_records.assign_care") && <CareAssignmentPanel key={selectedId} patientId={selectedId} />}
+      {selectedId && status !== "loading-detail" && actor?.permissions.includes("medical_records.assign_care") && (actor.activeBranchId
+        ? <CareAssignmentPanel key={selectedId + actor.activeBranchId} patientId={selectedId} branchId={actor.activeBranchId} />
+        : <p>Seleccione una sucursal para gestionar las asignaciones clínicas.</p>)}
     </>
   );
 }

@@ -2,6 +2,7 @@ import { prisma } from "../db/prisma.js";
 import { retryTransaction } from "../db/retry-transaction.js";
 import { INTERNAL_PAGE_SIZE } from "../utils/pagination.js";
 import { cashInteger, summarizeCashSession } from "./cash-register-summary.js";
+import { assertOperationSession } from "../auth/operation-session.js";
 import { inventoryBranchAccess, assertBranch, inventoryError } from "./inventory-repository.js";
 
 const person = { select: { id: true, first_name: true, last_name: true } };
@@ -58,7 +59,10 @@ export async function getCashPaymentPage(client, sessionId, pagination) {
 }
 
 export async function cashSessionAccess(client, sessionId, actor, lock = false) {
-  if (lock) await client.$queryRaw`SELECT id FROM cash_register_sessions WHERE id=${sessionId}::uuid FOR UPDATE`;
+  if (lock) {
+    await client.$queryRaw`SELECT id FROM cash_register_sessions WHERE id=${sessionId}::uuid FOR UPDATE`;
+    await assertOperationSession(actor, client);
+  }
   const row = await client.cash_register_sessions.findUnique({ where: { id: sessionId } });
   if (!row) cashError("CASH_REGISTER_NOT_FOUND", "No se encontró la sesión de caja.", 404);
   if (!row.branch_id) cashError("LEGACY_CASH_REGISTER", "Esta sesión histórica no tiene sucursal. Requiere conciliación; no puede operarse.");
@@ -114,6 +118,7 @@ export async function openCashRegister(input, actor, includeLedgers) {
   return retryTransaction(prisma, async (client) => {
     await inventoryBranchAccess(actor, input.branchId, client); await assertBranch(client, input.branchId);
     await client.$queryRaw`SELECT id FROM cash_register_terminals WHERE id=${input.terminalId}::uuid FOR UPDATE`;
+    await assertOperationSession(actor, client);
     const terminal = await client.cash_register_terminals.findUnique({ where: { id: input.terminalId } });
     if (!terminal?.is_active || terminal.branch_id !== input.branchId) cashError("CASH_TERMINAL_UNAVAILABLE", "Seleccione una caja activa de esta sucursal.");
     if (await client.cash_register_sessions.findFirst({ where: { terminal_id: terminal.id, status: "OPEN" } })) cashError("CASH_REGISTER_ALREADY_OPEN", "Ese punto de cobro ya tiene una sesión abierta.");

@@ -1,3 +1,4 @@
+import { assertOperationSession } from "../auth/operation-session.js";
 import { requireGlobalBranchAccess } from "../auth/branch-access.js";
 import { customerIdentityScope, identityBranchIds, operationBranch } from "../auth/branch-identity.js";
 import { hasGlobalBranchAccess } from "../auth/permissions.js";
@@ -119,6 +120,7 @@ export async function saveCommercialPreferences(id, input, actor) {
   return retryTransaction(prisma, async c => {
     await c.$queryRaw`SELECT set_config('stylo.customer_actor',${actor.userId},true)`;
     await c.$queryRaw`SELECT id FROM customers WHERE id=${customerId}::uuid FOR UPDATE`;
+    await assertOperationSession(actor, c);
     const row = await c.customers.findUnique({
       where: {
         id: customerId
@@ -195,16 +197,16 @@ export async function addCommercialNote(id, input, actor) {
   requirePermissions(actor, ["customers.manage"]);
   const branchId = await operationBranch(actor, input?.branchId, { allowUnassigned: true });
   await getCustomer(id, branchId ? { ...actor, activeBranchId: branchId } : actor);
-  return prisma.customer_commercial_notes.create({
-    data: {
-      customer_id: validateCustomerId(id),
-      branch_id: branchId,
-      created_by: actor.userId,
-      content: commercialText(input?.content)
-    }
-  }).then(r => ({
-    id: r.id
-  }));
+  return retryTransaction(prisma, async (client) => {
+    await assertOperationSession(actor, client);
+    return client.customer_commercial_notes.create({
+      data: {
+        customer_id: validateCustomerId(id), branch_id: branchId,
+        created_by: actor.userId, content: commercialText(input?.content),
+      },
+      select: { id: true },
+    });
+  });
 }
 export async function saveContactEvent(customerId, input, actor, {
   account = null
@@ -215,6 +217,7 @@ export async function saveContactEvent(customerId, input, actor, {
       self: !!account
     });
   return retryTransaction(prisma, async c => {
+    await assertOperationSession(actor, c);
     const bounds = account ? null : await identityBranchIds(actor, c);
     await c.$queryRaw`SELECT id FROM customers WHERE id=${id}::uuid FOR UPDATE`;
     const customer = await c.customers.findFirst({ where: { id, ...customerIdentityScope(bounds) } });

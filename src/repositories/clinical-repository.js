@@ -1,3 +1,4 @@
+import { assertOperationSession } from "../auth/operation-session.js";
 import { assertClinicalBranchAccess, requireProfessionalBranch } from "../auth/clinical-branch.js";
 import { prisma } from "../db/prisma.js";
 import { Prisma } from "@prisma/client";
@@ -110,10 +111,12 @@ export async function listMedicalRecordRevisions(patientId, branchId = null) {
   return rows.map(mapMedicalRecordRevision);
 }
 
-export async function upsertMedicalRecord(patientId, changes, actorUserId, expectedRevision, branchId = null) {
+export async function upsertMedicalRecord(patientId, changes, actor, expectedRevision, branchId) {
+  const actorUserId = actor.userId;
   // Ejecutar las operaciones relacionadas en una transacción para evitar estados parciales
   return retryTransaction(prisma,async (client) => {
     await client.$queryRaw`SELECT id FROM patients WHERE id=${patientId}::uuid FOR UPDATE`;
+    await assertOperationSession(actor, client);
     const patient = await client.patients.findUnique({ select: { id: true }, where: { id: patientId } });
     if (!patient || (branchId && !await hasClinicalAssignment(patientId, actorUserId, ["CHECKED_IN", "COMPLETED"], client, branchId))) return null;
     const current = await client.medical_records.findFirst({ where: { patient_id: patientId, branch_id: branchId },include:{medical_record_revisions:{orderBy:{revision:"desc"},take:1}} });
@@ -153,7 +156,8 @@ function checkBirthDate(date,patient) {
   const birth=patient.birth_date instanceof Date?patient.birth_date.toISOString().slice(0,10):patient.birthDate;
   if(date&&birth&&date<birth)clinicalInvalid("La fecha de atención no puede ser anterior al nacimiento.");
 }
-export async function createClinicalEncounter(data,actorId,requestKey) {
+export async function createClinicalEncounter(data, actor, requestKey) {
+  const actorId = actor.userId;
   const hash=createHash("sha256").update(JSON.stringify(data)).digest("hex");
   const repeated = async (client, row) => {
     if (row.professional_id !== actorId || row.request_hash !== hash) clinicalInvalid("El identificador de operación corresponde a otra ficha.", "IDEMPOTENCY_CONFLICT", 409);
@@ -161,6 +165,7 @@ export async function createClinicalEncounter(data,actorId,requestKey) {
     return { encounter: await findEncounterWithClient(client, row.id), reason: null };
   };
   return retryTransaction(prisma,async(client)=>{
+    await assertOperationSession(actor, client);
     if(requestKey){
       await client.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"clinical:"+requestKey},0))::text`;
       const previous=await client.clinical_encounters.findUnique({where:{request_key:requestKey}});
@@ -219,6 +224,7 @@ export async function updateClinicalEncounter(id,input,actorId,actor) {
     await client.$queryRaw`SELECT id FROM clinical_encounters WHERE id=${id}::uuid FOR UPDATE`;
     const row=await client.clinical_encounters.findUnique({where:{id}});
     if(!row)return {encounter:null,reason:"NOT_FOUND"};
+    await assertOperationSession(actor, client);
     if (actor) await assertClinicalBranchAccess(actor, row.branch_id, client);
     if(row.professional_id!==actorId||!await hasClinicalAssignment(row.patient_id, actorId, undefined, client, row.branch_id))return {encounter:null,reason:"NOT_ASSIGNED"};
     if(row.status!=="DRAFT")return {encounter:null,reason:"FINALIZED"};
@@ -239,6 +245,7 @@ export async function finalizeClinicalEncounter(id,actorId,finalizedAt,input,act
     await client.$queryRaw`SELECT id FROM clinical_encounters WHERE id=${id}::uuid FOR UPDATE`;
     const row=await client.clinical_encounters.findUnique({where:{id},include:{appointments:true}});
     if(!row)return {encounter:null,reason:"NOT_FOUND"};
+    await assertOperationSession(actor, client);
     if (actor) await assertClinicalBranchAccess(actor, row.branch_id, client);
     if(row.professional_id!==actorId||!await hasClinicalAssignment(row.patient_id, actorId, undefined, client, row.branch_id))return {encounter:null,reason:"NOT_ASSIGNED"};
     if(row.status==="FINALIZED")return {encounter:await findEncounterWithClient(client,id),reason:null};
@@ -258,11 +265,14 @@ export async function finalizeClinicalEncounter(id,actorId,finalizedAt,input,act
     return {encounter:await findEncounterWithClient(client,id),reason:null};
   },{isolationLevel:"Serializable"});
 }
-export async function addClinicalEncounterAddendum(id,data,actorId,requestKey) {
+export async function addClinicalEncounterAddendum(id, data, actor, requestKey) {
+  const actorId = actor.userId;
   return retryTransaction(prisma,async(client)=>{
     await client.$queryRaw`SELECT id FROM clinical_encounters WHERE id=${id}::uuid FOR SHARE`;
     const row=await client.clinical_encounters.findUnique({where:{id}});
     if(!row)return {addendum:null,reason:"NOT_FOUND"};
+    await assertOperationSession(actor, client);
+    await assertClinicalBranchAccess(actor, row.branch_id, client);
     if (row.professional_id !== actorId || !await hasClinicalAssignment(row.patient_id, actorId, undefined, client, row.branch_id)) return { addendum: null, reason: "NOT_ASSIGNED" };
     if(row.status!=="FINALIZED")return {addendum:null,reason:"NOT_FINALIZED"};
     await client.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"clinical-addendum:"+requestKey},0))::text`;

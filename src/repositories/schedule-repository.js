@@ -1,3 +1,6 @@
+import { assertBranchAccess } from "../auth/branch-access.js";
+import { requireProfessionalBranch } from "../auth/clinical-branch.js";
+import { assertOperationSession } from "../auth/operation-session.js";
 import { prisma } from "../db/prisma.js";
 import { retryTransaction } from "../db/retry-transaction.js";
 
@@ -46,9 +49,17 @@ export async function getWeeklySchedule(professionalId, branchId = null) {
   })).map(mapSchedule);
 }
 
-export async function saveWeeklySchedule(professionalId, days, branchId) {
-  // Ejecutar las operaciones relacionadas en una transacción para evitar estados parciales
-  return prisma.$transaction(async (client) => {
+function writeSchedule(professionalId, branchId, actor, write) {
+  return retryTransaction(prisma, async (client) => {
+    await assertOperationSession(actor, client);
+    await assertBranchAccess(actor, branchId, client);
+    await requireProfessionalBranch(professionalId, branchId, client, { lock: true });
+    return write(client);
+  }, { isolationLevel: "Serializable" });
+}
+
+export async function saveWeeklySchedule(professionalId, days, branchId, actor) {
+  return writeSchedule(professionalId, branchId, actor, async (client) => {
     for (const day of days) {
       const data = {
         break_end: time(day.breakEnd), break_start: time(day.breakStart),
@@ -79,28 +90,29 @@ export async function findScheduleOverride(professionalId, date, branchId = null
   }));
 }
 
-export async function upsertScheduleOverride(professionalId, date, override, actorUserId, branchId) {
+export async function upsertScheduleOverride(professionalId, date, override, actorUserId, branchId, actor) {
   const data = {
     break_end: time(override.breakEnd), break_start: time(override.breakStart),
     end_time: time(override.endTime), is_working: override.isWorking, start_time: time(override.startTime),
   };
-  return mapOverride(await prisma.professional_schedule_overrides.upsert({
+  const result = await writeSchedule(professionalId, branchId, actor, (client) => client.professional_schedule_overrides.upsert({
     create: { ...data, created_by: actorUserId, date: dateOnly(date), professional_id: professionalId, branch_id: branchId },
     update: data,
     where: { professional_id_branch_id_date: { date: dateOnly(date), professional_id: professionalId, branch_id: branchId } },
   }));
+  return mapOverride(result);
 }
 
 // Eliminar o cancelar remove agenda override de forma controlada y consistente
-export async function removeScheduleOverride(professionalId, date, branchId) {
-  const result = await prisma.professional_schedule_overrides.deleteMany({
+export async function removeScheduleOverride(professionalId, date, branchId, actor) {
+  const result = await writeSchedule(professionalId, branchId, actor, (client) => client.professional_schedule_overrides.deleteMany({
     where: { date: dateOnly(date), professional_id: professionalId, branch_id: branchId },
-  });
+  }));
   return result.count > 0;
 }
 
-export async function createScheduleBlock(professionalId, block, actorUserId, branchId) {
-  return retryTransaction(prisma, async (client) => {
+export async function createScheduleBlock(professionalId, block, actorUserId, branchId, actor) {
+  return writeSchedule(professionalId, branchId, actor, async (client) => {
     const conflict = await client.appointments.findFirst({
       select: { id: true },
       where: {
@@ -116,8 +128,7 @@ export async function createScheduleBlock(professionalId, block, actorUserId, br
       reason: block.reason, start_at: block.startAt,
     } });
     return { block: mapBlock(created), conflict: null };
-  // Usar aislamiento serializable para reducir conflictos entre operaciones concurrentes
-  }, { isolationLevel: "Serializable" });
+  });
 }
 
 export async function getScheduleBlocks(professionalId, from, to, branchId = null) {
@@ -128,8 +139,9 @@ export async function getScheduleBlocks(professionalId, from, to, branchId = nul
 }
 
 // Eliminar o cancelar remove agenda block de forma controlada y consistente
-export async function removeScheduleBlock(professionalId, blockId, branchId) {
-  return (await prisma.professional_schedule_blocks.deleteMany({
+export async function removeScheduleBlock(professionalId, blockId, branchId, actor) {
+  const result = await writeSchedule(professionalId, branchId, actor, (client) => client.professional_schedule_blocks.deleteMany({
     where: { id: blockId, professional_id: professionalId, branch_id: branchId },
-  })).count > 0;
+  }));
+  return result.count > 0;
 }

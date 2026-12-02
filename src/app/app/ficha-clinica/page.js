@@ -20,8 +20,8 @@ const edit = e => ({
   encounterDate: e.encounterDate ?? "",
   formData: officialFormForEditing(e.formData)
 });
-function clinicalHistoryUrl(patientId, page = 1) {
-  return resourceUrl(`/api/patients/${patientId}/clinical-history`, {}, page, ADMIN_LIST_PAGE_SIZE);
+function clinicalHistoryUrl(patientId, branchId, page = 1) {
+  return resourceUrl(`/api/patients/${patientId}/clinical-history`, { branchId }, page, ADMIN_LIST_PAGE_SIZE);
 }
 async function api(url, body, method = "GET", key) {
   return readResponse(await fetch(url, {
@@ -43,7 +43,7 @@ async function api(url, body, method = "GET", key) {
 export default function ClinicalRecordPage() {
   const actor = useInternalActor();
   const canRead = Boolean(actor?.permissions.includes("medical_records.read_assigned"));
-  const directory = usePaginatedResource("/api/clinical-encounters/patients", { enabled: canRead });
+  const directory = usePaginatedResource("/api/clinical-encounters/patients", { enabled: canRead, initialFilters: { branchId: actor?.activeBranchId } });
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState(null),
     [appointments, setAppointments] = useState([]),
@@ -134,14 +134,22 @@ export default function ClinicalRecordPage() {
   }
   async function openPatient(patient, requestedAppointment = "") {
     if (busy || !confirmLeave()) return;
+    const branchId = actor.activeBranchId;
     const token = ++load.current;
     setStatus("loading-detail");
     setNotice(null);
     try {
-      const [context, med, h, rx] = await Promise.all([api(`/api/clinical-encounters/patients?patientId=${patient.id}`), api(`/api/patients/${patient.id}/medical-record`), api(clinicalHistoryUrl(patient.id)), api(`/api/prescriptions?patientId=${patient.id}`)]);
+      const target = new URLSearchParams({ patientId: patient.id, branchId });
+      const [context, med, h, rx] = await Promise.all([
+        api(`/api/clinical-encounters/patients?${target}`),
+        api(`/api/patients/${patient.id}/medical-record?branchId=${branchId}`),
+        api(clinicalHistoryUrl(patient.id, branchId)),
+        api(`/api/prescriptions?${target}`),
+      ]);
       if (token !== load.current) return;
       setSelected({
         patient: context.patient,
+        branchId: med.branchId,
         status: "CHECKED_IN"
       });
       setAppointments(context.appointments);
@@ -177,11 +185,11 @@ export default function ClinicalRecordPage() {
     }, "Ficha recuperada.");
   }
   async function refreshHistory() {
-    setHistory(await api(clinicalHistoryUrl(selected.patient.id, history.page)));
+    setHistory(await api(clinicalHistoryUrl(selected.patient.id, selected.branchId, history.page)));
   }
   async function historyPage(page) {
     if (busy) return;
-    await perform(async () => setHistory(await api(clinicalHistoryUrl(selected.patient.id, page))), "Historial actualizado.");
+    await perform(async () => setHistory(await api(clinicalHistoryUrl(selected.patient.id, selected.branchId, page))), "Historial actualizado.");
   }
   async function perform(action, success) {
     if (operation.current) return;
@@ -222,6 +230,7 @@ export default function ClinicalRecordPage() {
       createKey.current ??= crypto.randomUUID();
       const e = await api("/api/clinical-encounters", {
         patientId: selected.patient.id,
+        branchId: selected.branchId,
         ...(appointmentId ? {
           appointmentId
         } : {}),
@@ -257,13 +266,14 @@ export default function ClinicalRecordPage() {
     await perform(async () => {
       const r = await api(`/api/patients/${selected.patient.id}/medical-record`, {
         ...record,
+        branchId: selected.branchId,
         expectedRevision: recordRevision
       }, "PATCH");
       const f = medicalRecordForm(r);
       setRecord(f);
       setSavedRecord(f);
       setRecordRevision(r.revision);
-      const med = await api(`/api/patients/${selected.patient.id}/medical-record`);
+      const med = await api(`/api/patients/${selected.patient.id}/medical-record?branchId=${selected.branchId}`);
       setRecordRevisions(med.revisions);
     }, "Antecedentes guardados y auditados.");
   }

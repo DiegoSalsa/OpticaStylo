@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../db/prisma.js";
 import { retryTransaction } from "../db/retry-transaction.js";
 import { assertBranchAccess, assignedBranchIds, authorizedBranchIds } from "../auth/branch-access.js";
+import { assertOperationSession } from "../auth/operation-session.js";
 import { AppError } from "../utils/app-error.js";
 
 export function inventoryError(code, message, status = 409) { throw new AppError({ code, message, status }); }
@@ -50,6 +51,7 @@ export async function mutateInventory(input, actor, requestKey) {
   return retryTransaction(prisma, async (client) => {
     await inventoryBranchAccess(actor, input.branchId, client); await assertBranch(client, input.branchId);
     await client.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`inventory-request:${requestKey}`}, 0))::text`;
+    await assertOperationSession(actor, client);
     const existingEvent = await client.inventory_movements.findUnique({ where: { request_key: requestKey } });
     if (existingEvent) {
       if (existingEvent.actor_id !== actor.userId || existingEvent.branch_id !== input.branchId || existingEvent.product_id !== input.productId || existingEvent.kind !== input.kind || existingEvent.reason !== input.reason ||
@@ -170,6 +172,7 @@ export async function transferInventory(input, actor, requestKey) {
     if (input.id) {
       await client.$queryRaw`SELECT id FROM inventory_transfers WHERE id = ${input.id}::uuid FOR UPDATE`;
       const transfer = await client.inventory_transfers.findUnique({ where: { id: input.id } });
+      await assertOperationSession(actor, client);
       if (!transfer) inventoryError("TRANSFER_NOT_FOUND", "No se encontró la transferencia.", 404);
       const branchId = input.action === "RECEIVE" ? transfer.destination_id : transfer.source_id;
       await inventoryBranchAccess(actor, branchId, client);
@@ -183,6 +186,7 @@ export async function transferInventory(input, actor, requestKey) {
     }
     await inventoryBranchAccess(actor, input.branchId, client);
     await client.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`inventory-request:${requestKey}`}, 0))::text`;
+    await assertOperationSession(actor, client);
     const prior = await client.inventory_transfers.findUnique({ where: { request_key: requestKey } });
     if (prior) {
       if (prior.created_by !== actor.userId || prior.source_id !== input.branchId || prior.destination_id !== input.destinationId || prior.product_id !== input.productId || prior.quantity !== input.quantity || prior.reason !== input.reason) inventoryError("IDEMPOTENCY_CONFLICT", "La clave ya corresponde a otra transferencia.");

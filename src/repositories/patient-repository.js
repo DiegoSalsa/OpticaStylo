@@ -1,4 +1,5 @@
 import { identityBranchIds, operationBranch, patientIdentityScope } from "../auth/branch-identity.js";
+import { assertOperationSession } from "../auth/operation-session.js";
 import { prisma } from "../db/prisma.js";
 import { rutSearchValues } from "../utils/rut-search.js";
 
@@ -42,6 +43,7 @@ async function findPatientByIdWithClient(client, patientId, scope = {}) {
 export async function createPatientWithGuardian(patientData, actorUserId, actor, requestedBranch) {
   // Ejecutar las operaciones relacionadas en una transacción para evitar estados parciales
   return prisma.$transaction(async (client) => {
+    await assertOperationSession(actor, client);
     const branchId = actor ? await operationBranch(actor, requestedBranch, { client, allowUnassigned: true }) : null;
     const created = await client.patients.create({ data: {
       address: patientData.address, birth_date: dateOnly(patientData.birthDate),
@@ -87,10 +89,14 @@ export async function listPatients({ page, pageSize, search }, actor) {
   };
 }
 
-export async function updatePatientWithGuardian(patientId, patientData, actorUserId, actor) {
+export async function updatePatientWithGuardian(patientId, patientData, actorUserId, actor, requestedBranch) {
   // Ejecutar las operaciones relacionadas en una transacción para evitar estados parciales
   return prisma.$transaction(async (client) => {
-    const scope = patientIdentityScope(actor ? await identityBranchIds(actor, client) : null);
+    await assertOperationSession(actor, client);
+    const bounds = requestedBranch
+      ? [await operationBranch(actor, requestedBranch, { client })]
+      : actor ? await identityBranchIds(actor, client) : null;
+    const scope = patientIdentityScope(bounds);
     const result = await client.patients.updateMany({ data: {
       address: patientData.address, birth_date: dateOnly(patientData.birthDate),
       email: patientData.email, first_names: patientData.firstNames,

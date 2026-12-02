@@ -1,0 +1,113 @@
+Óptica Stylo — procedimiento de respaldo, despliegue y recuperación
+Referencia auditada: 49d4f17, con base 2b81302
+
+ALCANCE Y CONDICIÓN DE ENTRADA
+
+49d4f17 es la referencia auditada. Verificar el resultado de la auditoría de
+la revisión candidata antes de usar este procedimiento. La ejecución contra
+producción requiere aceptación explícita de los hallazgos y autorización.
+
+1. PREPARACIÓN
+
+- Identificar los SHA completos previo y candidato, el esquema y el proveedor
+  reales, el responsable de aplicación y base, la ventana, el RTO y el RPO
+  acordados. Mantener la revisión de la imagen web separada del cambio de base.
+- Ejecutar las suites completas y repetir el ensayo de instalación y actualización
+  con la versión mayor de PostgreSQL del destino. Confirmar que existe un ADMIN
+  activo, que las funciones críticas tienen cobertura por sede y que los
+  autorizadores de caja y descuentos corresponden a las sedes esperadas.
+- Levantar el diagnóstico con una conexión psql explícita de solo lectura y TLS.
+  Debe informar solo_lectura=on. Un ejemplo con un servicio libpq ya configurado:
+
+    psql -X "service=stylo_prod_ro" -f scripts/diagnostico-autorizacion-previo.sql > diagnostico-antes.log
+
+  El primer esquema de search_path debe ser el de la aplicación. El diagnóstico
+  aporta agregados, no una lista de identidades. El administrador identifica las
+  cuentas afectadas en su interfaz privada. Comparar proyección por sede y rol
+  con responsables. Revisar especialmente cuentas multisede, sedes inactivas,
+  citas futuras o en curso con sede nula, recetas y fichas históricas sin sede,
+  autoasignaciones de atención históricas y autorizaciones pendientes de
+  descuento. Definir responsables y resolución
+  antes del corte. No adivinar la sede de un registro histórico.
+- Verificar prisma migrate status y npm run db:audit con la conexión explícita
+  del destino. Debe existir un historial íntegro, con las dos migraciones
+  previstas pendientes y sin migraciones fallidas o derivas sin explicar.
+  El diagnóstico por sí solo no verifica checksums ni reemplaza db:audit.
+
+2. DETENER ESCRITURAS Y RESPALDAR
+
+- Cerrar el tráfico de escritura interno y público, conservando la página de
+  mantenimiento. Pausar trabajadores y cron. Coordinar reservas de stock,
+  cobros y caja abiertos, y registrar operaciones de pago/webhooks en tránsito.
+  Cualquier evento que se pause debe quedar en una cola duradera o estar
+  cubierto por el reintento y la conciliación del proveedor. Evitar duplicados.
+- Tomar snapshot/PITR administrado inmediatamente antes de migrar, registrar
+  UTC, identificador y punto restaurable. Confirmar qué bases, roles y
+  almacenamiento de archivos cubre ese mecanismo. Mantener estos datos privados.
+- Si se usa además respaldo lógico, tomarlo con credenciales protegidas y
+  una ruta con acceso restringido. Ejemplo con servicios libpq distintos:
+
+    umask 077
+    pg_dump --format=custom --file="$STYLO_BACKUP_FILE" "service=stylo_prod_backup"
+    pg_restore --list "$STYLO_BACKUP_FILE" > "$STYLO_BACKUP_FILE.manifest"
+    sha256sum "$STYLO_BACKUP_FILE" > "$STYLO_BACKUP_FILE.sha256"
+    pg_restore --exit-on-error --dbname="service=stylo_restore_isolated" "$STYLO_BACKUP_FILE"
+
+  El destino de restauración debe ser nuevo, vacío, aislado, con extensiones y
+  roles de propietario preparados antes de restaurar. Mantener TLS y cifrado
+  del respaldo, aplicar la retención aprobada y proteger los secretos. Un
+  pg_dump cubre una base; coordinar por separado roles globales, configuración
+  del proveedor y objetos privados externos que la base solo referencia.
+- Comprobar que la restauración abre con la revisión anterior de la aplicación
+  en un entorno aislado. Comparar conteos y huellas de relaciones, citas,
+  fichas, auditoría, ventas y rol/asignación. Medir el tiempo real de recuperación.
+  Un manifiesto o un hash del archivo solo prueba que el archivo se pudo leer.
+
+3. DESPLIEGUE CONTROLADO DESPUÉS DE APROBACIÓN
+
+- Impedir convivencia de revisiones con acceso público a la misma base durante
+  el corte. Con escrituras detenidas, aplicar una sola vez npm run db:migrate
+  desde la revisión aprobada, apuntando a una conexión directa con permisos de
+  migración. Registrar resultados, tiempos y cambios esperados. Mantener la
+  cuenta de runtime con permisos separados de las credenciales de migración.
+- Ejecutar db:migrate:status, db:audit y el diagnóstico otra vez. Comparar los
+  conteos de historial tras el corte, verificar ADMIN, roles efectivos, sedes
+  inactivas y reglas de revocación. Verificar /api/health, además de pruebas
+  funcionales con perfiles de prueba controlados para A, B y C, documento y
+  reporte, agenda privada, reserva pública y contextos simultáneos. Coordinar los
+  reintentos de integraciones y volver a habilitar escrituras después del visto
+  bueno. Ningún paso presupone despliegue en Vercel.
+
+4. FALLO Y RECUPERACIÓN
+
+- Si falla la migración, mantener el mantenimiento. Conservar logs, snapshot,
+  esquema e historial. Usar migrate status y db:audit para identificar qué
+  instrucciones llegaron a aplicarse. No editar ni borrar el historial de Prisma
+  ni marcar una revisión aplicada o revertida mientras existan dudas sobre el
+  estado de los objetos. Ensayar y documentar la reparación en una copia antes
+  de cualquier migrate resolve autorizado.
+- Si la migración termina pero la aplicación falla antes de reabrir escrituras,
+  restaurar snapshot/PITR o respaldo a una instancia nueva y aislada, confirmar
+  conteos, permisos y health con el artefacto previo, y solo entonces promover
+  ese par base/aplicación. Mantener la instancia fallida para diagnóstico.
+- No revertir solo el binario contra la base migrada. 2b81302 interpreta
+  user_roles de forma global, mientras 49d4f17 almacena los roles de sede en
+  user_branch_roles y conserva filas antiguas para compatibilidad histórica.
+  Volver al binario anterior sobre la base nueva puede reactivar permisos
+  retirados o dejar fuera a cuentas creadas tras el corte. El script actualizado
+  exige corte coordinado para la primera aplicación de los roles por sede en
+  una base existente y deja el servicio detenido si no puede restaurar una
+  revisión compatible. Se mantiene el tráfico bloqueado hasta recuperar el par
+  de aplicación y base o corregir hacia adelante.
+- Si ya se reabrieron escrituras, preservar la instancia y coordinar el RPO.
+  Favorecer corregir hacia adelante si lo permiten la integridad y el riesgo.
+  Ante restauración necesaria, conservar las operaciones posteriores al punto
+  de corte y reconciliar ventas, caja, pagos, citas, cola de correo y roles con
+  los responsables antes de promover. Evitar reproducir eventos de proveedores
+  sin idempotencia.
+
+REFERENCIAS
+
+Manual PostgreSQL 18, pg_dump y restauración: https://www.postgresql.org/docs/18/app-pgdump.html
+Recuperación a un punto en el tiempo: https://www.postgresql.org/docs/18/continuous-archiving.html
+Manejo de una migración fallida en Prisma: https://docs.prisma.io/docs/cli/migrate/resolve

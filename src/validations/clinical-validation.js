@@ -162,7 +162,7 @@ export function validatePrescriptionId(value) {
 
 export function validateCreateEncounterInput(input) {
   validateObject(input);
-  clinicalObject(input,["patientId","appointmentId","encounterType","encounterDate","formData","formVersion",...ENCOUNTER_FIELDS]);
+  clinicalObject(input,["patientId","appointmentId","branchId","encounterType","encounterDate","formData","formVersion",...ENCOUNTER_FIELDS]);
   const encounterType=clinicalType(input.encounterType??"GENERAL");
   const appointmentId=input.appointmentId?validateAppointmentId(input.appointmentId):null;
   if(!appointmentId&&!input.patientId)throwValidationError("Seleccione el paciente de la atención.");

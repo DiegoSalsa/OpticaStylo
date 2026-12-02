@@ -180,7 +180,7 @@ export async function configureInventoryBranch(input, actor) {
     if (roles.some((role) => !BRANCH_ROLES.includes(role))) {
       inventoryError("INVALID_BRANCH_ROLES", "La asignación requiere roles de sucursal.", 400);
     }
-    return configureStaffBranch(userId, branchId, roles, actor.userId);
+    return configureStaffBranch(userId, branchId, roles, actor.userId, actor);
   }
   if (input.action === "LINK_CUSTOMER" || input.action === "LINK_PATIENT") {
     const branchId = inventoryId(input.branchId), identityId = inventoryId(input.identityId);

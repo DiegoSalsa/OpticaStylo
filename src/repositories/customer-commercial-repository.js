@@ -14,6 +14,14 @@ export function commercialScope(scope, alias = "f") {
     ? Prisma.sql`${prefix}.branch_id IN (${Prisma.join(scope.allowedBranchIds.map((id) => Prisma.sql`${id}::uuid`))})`
     : Prisma.sql`FALSE`;
 }
+function commercialCustomerVisibility(scope) {
+  if (!scope.allowedBranchIds) return Prisma.empty;
+  return Prisma.sql`AND (
+    EXISTS (SELECT 1 FROM customer_branches cb WHERE cb.customer_id=c.id AND ${commercialScope(scope, "cb")})
+    OR EXISTS (SELECT 1 FROM sales s WHERE s.customer_id=c.id AND ${commercialScope(scope, "s")})
+  )`;
+}
+
 const stats = Prisma.sql`count(*) FILTER(WHERE f.is_valid_purchase)::int AS purchase_count,
  COALESCE(sum(f.total_cents) FILTER(WHERE f.is_valid_purchase),0)::text AS total_spent,
  min(f.purchase_at) FILTER(WHERE f.is_valid_purchase) AS first_purchase_at,
@@ -48,10 +56,7 @@ function searchSql(search) {
 export async function commercialCustomers(query, scope) {
   const cutoff = new Date(Date.now() - query.days * 86400000);
   const segment = query.segment === "NEW" ? Prisma.sql`c.created_at>=${cutoff}` : query.segment === "PREVIOUS" ? Prisma.sql`COALESCE(a.purchase_count,0)>=1` : query.segment === "REPEAT" ? Prisma.sql`COALESCE(a.purchase_count,0)>=2` : query.segment === "INACTIVE" ? Prisma.sql`a.last_purchase_at<${cutoff}` : query.segment === "QUOTED" ? Prisma.sql`a.quotation_count>0` : Prisma.sql`TRUE`;
-  const visibility = scope.allowedBranchIds ? Prisma.sql`AND (
-    EXISTS (SELECT 1 FROM customer_branches cb WHERE cb.customer_id=c.id AND ${commercialScope(scope, "cb")})
-    OR EXISTS (SELECT 1 FROM sales s WHERE s.customer_id=c.id AND ${commercialScope(scope, "s")})
-  )` : Prisma.empty;
+  const visibility = commercialCustomerVisibility(scope);
   const cte = Prisma.sql`WITH candidates AS (SELECT c.* FROM customers c WHERE ${searchSql(query.search)} ${visibility}), a AS (SELECT f.customer_id,${stats} FROM commercial_purchase_facts f JOIN candidates c ON c.id=f.customer_id WHERE ${commercialScope(scope)} GROUP BY f.customer_id)`;
   const [rows, counts] = await prisma.$transaction([prisma.$queryRaw`${cte} SELECT c.*,a.purchase_count,a.total_spent,a.first_purchase_at,a.last_purchase_at,a.quotation_count,a.pending_count,a.refund_review_count FROM candidates c LEFT JOIN a ON a.customer_id=c.id WHERE ${segment} ORDER BY c.last_names NULLS LAST,c.first_names,c.id LIMIT ${query.pageSize} OFFSET ${(query.page - 1) * query.pageSize}`, prisma.$queryRaw`${cte} SELECT count(*)::int AS total FROM candidates c LEFT JOIN a ON a.customer_id=c.id WHERE ${segment}`]);
   return {
@@ -176,9 +181,10 @@ export async function customerCommercialHistory(id, query, scope) {
   };
 }
 export async function commercialReport(query, scope) {
-  const [row] = await prisma.$queryRaw`WITH visible AS (SELECT f.* FROM commercial_purchase_facts f WHERE ${commercialScope(scope)}), bought AS (SELECT customer_id,count(*)::int AS purchases FROM visible WHERE is_valid_purchase AND purchase_at>=${query.fromDate} AND purchase_at<${query.toDate} AND customer_id IS NOT NULL GROUP BY customer_id) SELECT
- (SELECT count(*)::int FROM customers) AS registered,
- (SELECT count(*)::int FROM customers WHERE created_at>=${query.fromDate} AND created_at<${query.toDate}) AS newly_registered,
+  const [row] = await prisma.$queryRaw`WITH visible AS (SELECT f.* FROM commercial_purchase_facts f WHERE ${commercialScope(scope)}), bought AS (SELECT customer_id,count(*)::int AS purchases FROM visible WHERE is_valid_purchase AND purchase_at>=${query.fromDate} AND purchase_at<${query.toDate} AND customer_id IS NOT NULL GROUP BY customer_id),
+ visible_customers AS (SELECT c.created_at FROM customers c WHERE TRUE ${commercialCustomerVisibility(scope)}) SELECT
+ (SELECT count(*)::int FROM visible_customers) AS registered,
+ (SELECT count(*)::int FROM visible_customers WHERE created_at>=${query.fromDate} AND created_at<${query.toDate}) AS newly_registered,
  (SELECT count(*)::int FROM bought) AS buyers,
  (SELECT count(*)::int FROM bought WHERE purchases>=2) AS recurring,
  count(*) FILTER(WHERE is_valid_purchase AND customer_id IS NULL)::int AS anonymous_purchases,

@@ -130,6 +130,7 @@ export async function updateUser(userId, input, actor, dependencies = {}) {
         password: undefined,
         passwordHash,
         changeRoles,
+        renewDedicatedSalesAccount: dependencies.renewDedicatedSalesAccount === true,
       },
       actor.userId,
       ...(dependencies.updateUserWithRoles ? [] : [actor]),

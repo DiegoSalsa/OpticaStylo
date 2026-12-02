@@ -89,7 +89,8 @@ export default function ClinicalPrescriptionPanel({ model }) {
               />
             </label>
             <label className="field">
-              <span>Notas de fabricación</span>
+              <span>Indicaciones de fabricación visibles para Ventas</span>
+              <small>Registra aquí solo instrucciones para elaborar los lentes.</small>
               <input
                 disabled={
                   busy || (encounter.status !== "DRAFT" && !activePrescription)
