@@ -11,9 +11,10 @@ import { executeApiHandler } from "@/utils/error-handler";
 export async function GET(request) {
   return executeApiHandler(async () => {
     const actor = await authenticateRequest(request);
+    const branches = await listInventoryBranches(actor, { assigned: true });
     return createSuccessResponse({
       activeBranchId: actor.activeBranchId,
-      branches: (await listInventoryBranches(actor)).map(({ id, name }) => ({ id, name })),
+      branches: branches.map(({ id, name }) => ({ id, name })),
       email: actor.email,
       expiresAt: actor.expiresAt,
       permissions: actor.permissions,

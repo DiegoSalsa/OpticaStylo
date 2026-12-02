@@ -26,6 +26,8 @@ const EMPTY = {
   lastName: "",
   password: "",
   roles: [],
+  roleBranchId: "",
+  branchAssignments: [],
 };
 
 export default function UsersPage() {
@@ -38,7 +40,9 @@ export default function UsersPage() {
   const canCreate = actor?.permissions.includes("users.create");
   const canUpdate = actor?.permissions.includes("users.update");
   const hasGlobalAccess = actor?.permissions.includes("branches.access_all");
-  const selectableRoles = hasGlobalAccess ? ROLES : ROLES.filter(([code]) => code !== "ADMIN" && code !== "BRANCH_ADMIN");
+  const selectableRoles = hasGlobalAccess
+    ? selectedId ? ROLES.filter(([code]) => form.roleBranchId ? code !== "ADMIN" : code === "ADMIN") : ROLES
+    : ROLES.filter(([code]) => code !== "ADMIN" && code !== "BRANCH_ADMIN");
   const assignedBranches = actor?.branches ?? [];
   const initialBranch = actor?.activeBranchId ?? (assignedBranches.length === 1 ? assignedBranches[0].id : "");
 
@@ -51,15 +55,19 @@ export default function UsersPage() {
   function select(user) {
     if (saving.current) return;
     setSelectedId(user.id);
-    setForm({
-      email: user.email,
-      firstName: user.firstName,
-      isActive: user.isActive,
-      lastName: user.lastName,
-      password: "",
-      roles: user.roles,
-    });
+    setForm(toEditForm(user));
     setNotice(null);
+  }
+
+  function toEditForm(user, roleBranchId = "") {
+    return {
+      ...user,
+      password: "",
+      roleBranchId,
+      roles: !hasGlobalAccess ? user.roles : roleBranchId
+        ? (user.branchAssignments.find((entry) => entry.branchId === roleBranchId)?.roles ?? [])
+        : user.globalRoles,
+    };
   }
 
   function reset() {
@@ -96,8 +104,8 @@ export default function UsersPage() {
       lastName: form.lastName,
       roles: form.roles,
       ...(selectedId
-        ? { isActive: form.isActive }
-        : { password: form.password, ...(!hasGlobalAccess && { branchId: form.branchId || initialBranch }) }),
+        ? { isActive: form.isActive, ...(form.roleBranchId && { branchId: form.roleBranchId }) }
+        : { password: form.password, ...(form.roles.some((role) => role !== "ADMIN") && { branchId: form.branchId || initialBranch }) }),
       ...(selectedId && form.password ? { password: form.password } : {}),
     };
     try {
@@ -115,7 +123,7 @@ export default function UsersPage() {
           : "Usuario creado correctamente.",
       });
       setSelectedId(saved.id);
-      setForm({ ...saved, password: "" });
+      setForm(toEditForm(saved, form.roleBranchId));
       list.reload();
       setStatus("ready");
     } catch (error) {
@@ -313,13 +321,33 @@ export default function UsersPage() {
                   />
                 </label>
               </div>
-              {!selectedId && !hasGlobalAccess && (
+              {!selectedId && (!hasGlobalAccess || form.roles.some((role) => role !== "ADMIN")) && (
                 <label className="field">
                   <span>Sucursal inicial</span>
                   <select value={form.branchId || initialBranch} required disabled={status === "saving"}
                     onChange={(event) => setForm({ ...form, branchId: event.target.value })}>
                     <option value="" disabled>Selecciona una sucursal</option>
                     {assignedBranches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+                  </select>
+                </label>
+              )}
+              {selectedId && hasGlobalAccess && (
+                <label className="field">
+                  <span>Alcance de los roles</span>
+                  <select value={form.roleBranchId} disabled={status === "saving"} onChange={(event) => {
+                    const roleBranchId = event.target.value;
+                    setForm((current) => ({
+                      ...current,
+                      roleBranchId,
+                      roles: roleBranchId
+                        ? (current.branchAssignments.find((entry) => entry.branchId === roleBranchId)?.roles ?? [])
+                        : current.globalRoles,
+                    }));
+                  }}>
+                    <option value="">Administración general</option>
+                    {form.branchAssignments.filter(({ isActive }) => isActive).map((entry) => (
+                      <option key={entry.branchId} value={entry.branchId}>{entry.name}</option>
+                    ))}
                   </select>
                 </label>
               )}
@@ -365,7 +393,7 @@ export default function UsersPage() {
                   className="app-button app-button--primary"
                   disabled={
                     status === "saving" ||
-                    form.roles.length === 0 ||
+                    (!selectedId && form.roles.length === 0) ||
                     (selectedId ? !canUpdate : !canCreate)
                   }
                   type="submit"

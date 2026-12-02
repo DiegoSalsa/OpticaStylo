@@ -1,3 +1,4 @@
+import { staffPermissionScope } from "../auth/branch-role-access.js";
 import { PERMISSIONS } from "../auth/permissions.js";
 import { prisma } from "../db/prisma.js";
 
@@ -11,7 +12,7 @@ function mapGrant(row) {
 
 export async function createDiscountAuthorizationGrant(grant) {
   return mapGrant(await prisma.discount_authorization_grants.create({ data: {
-    amount_cents: grant.amountCents, authorized_by: grant.authorizedBy,
+    amount_cents: grant.amountCents, authorized_by: grant.authorizedBy, branch_id: grant.branchId,
     expires_at: grant.expiresAt, reason: grant.reason, requested_by: grant.requestedBy,
   } }));
 }
@@ -20,18 +21,13 @@ export async function lockDiscountAuthorizationWithClient(client, { amountCents,
   const row = await client.discount_authorization_grants.findFirst({
     select: { authorized_by: true },
     where: {
-      amount_cents: amountCents, consumed_at: null, expires_at: { gt: new Date() },
+      amount_cents: amountCents, branch_id: branchId, consumed_at: null, expires_at: { gt: new Date() },
       id: authorizationId, reason, requested_by: requestedBy,
     },
   });
   if (!row || !branchId) return null;
-  const roles = "user_roles_user_roles_user_idTousers";
-  const grants = (code) => ({ some: { roles: { role_permissions: { some: { permissions: { code } } } } } });
   const authorizer = await client.users.findFirst({
-    where: { id: row.authorized_by, is_active: true, [roles]: grants(PERMISSIONS.SALES_DISCOUNTS_AUTHORIZE), OR: [
-      { [roles]: grants(PERMISSIONS.BRANCHES_ACCESS_ALL) },
-      { user_branches: { some: { branch_id: branchId, branches: { is_active: true } } } },
-    ] },
+    where: { id: row.authorized_by, is_active: true, ...staffPermissionScope(PERMISSIONS.SALES_DISCOUNTS_AUTHORIZE, branchId) },
     select: { id: true },
   });
   return authorizer?.id ?? null;

@@ -1,5 +1,6 @@
-import { authorizedBranchIds, branchAccessDenied } from "../auth/branch-access.js";
-import { inventoryId } from "../validations/inventory-validation.js";
+import { branchAccessDenied } from "../auth/branch-access.js";
+import { operationBranch } from "../auth/branch-identity.js";
+import { ROLES } from "../auth/roles.js";
 import { hashPassword } from "../auth/password.js";
 import { hasGlobalBranchAccess, PERMISSIONS } from "../auth/permissions.js";
 import { requirePermissions } from "../auth/require-permission.js";
@@ -32,12 +33,9 @@ export async function createUser(input, actor, dependencies = {}) {
   ]);
 
   const userData = validateCreateUserInput(input);
-  if (!dependencies.createUserWithRoles && !hasGlobalBranchAccess(actor)) {
-    if (userData.roles.some((role) => !["SALES", "CLINICAL_PROFESSIONAL"].includes(role))) throw branchAccessDenied();
-    const allowed = await authorizedBranchIds(actor);
-    const selected = input.branchId ?? actor.activeBranchId ?? (allowed.length === 1 ? allowed[0] : null);
-    userData.branchId = inventoryId(selected);
-    if (!allowed.includes(userData.branchId)) throw branchAccessDenied();
+  if (!dependencies.createUserWithRoles) {
+    if (!hasGlobalBranchAccess(actor) && userData.roles.some((role) => ![ROLES.SALES, ROLES.CLINICAL_PROFESSIONAL].includes(role))) throw branchAccessDenied();
+    if (userData.roles.some((role) => role !== ROLES.ADMIN)) userData.branchId = await operationBranch(actor, input.branchId);
   }
   const passwordHash = await passwordHasher(userData.password);
 
@@ -100,7 +98,7 @@ export async function updateUser(userId, input, actor, dependencies = {}) {
   }
 
   const id = validateUserId(userId);
-  const current = await (dependencies.findUserById ? dependencies.findUserById(id) : findUserById(id, actor, { write: true }));
+  const current = await (dependencies.findUserById ? dependencies.findUserById(id) : findUserById(id, actor));
   if (!current) {
     throw new AppError({ code: "USER_NOT_FOUND", message: "No se encontró el usuario.", status: 404 });
   }
@@ -113,7 +111,14 @@ export async function updateUser(userId, input, actor, dependencies = {}) {
   }
 
   const data = validateUpdateUserInput(input, current);
-  const rolesChanged = [...data.roles].sort().join("|") !== [...current.roles].sort().join("|");
+  const changeRoles = Object.hasOwn(input, "roles");
+  if (changeRoles && !dependencies.updateUserWithRoles) {
+    const global = hasGlobalBranchAccess(actor);
+    if (!global || input.branchId) data.branchId = await operationBranch(actor, input.branchId);
+    const allowed = !global ? [ROLES.SALES, ROLES.CLINICAL_PROFESSIONAL]
+      : data.branchId ? [ROLES.SALES, ROLES.CLINICAL_PROFESSIONAL, ROLES.BRANCH_ADMIN] : [ROLES.ADMIN];
+    if (data.roles.some((role) => !allowed.includes(role))) throw branchAccessDenied();
+  }
   const passwordHash = data.password
     ? await (dependencies.hashPassword ?? hashPassword)(data.password)
     : null;
@@ -124,7 +129,7 @@ export async function updateUser(userId, input, actor, dependencies = {}) {
         ...data,
         password: undefined,
         passwordHash,
-        revokeSessions: Boolean(passwordHash) || rolesChanged || data.isActive !== current.isActive,
+        changeRoles,
       },
       actor.userId,
       ...(dependencies.updateUserWithRoles ? [] : [actor]),

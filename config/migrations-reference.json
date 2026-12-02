@@ -1384,6 +1384,33 @@
         "aa97f2726565a4146935969e9f90624ee06f28598fa35ab2f3303132dcbab232"
       ],
       "changes": {}
+    },
+    {
+      "name": "20261202000000_admin_commercial_prescriptions",
+      "checksums": [
+        "4b5a12c199035ceb758344b273d3d390d9c9ec450c977f45fab3113dd54f253b",
+        "599d22d5008d165be60727f18c66a58af357a8afc3fd4c2e98f571b27bb92b27"
+      ],
+      "changes": {}
+    },
+    {
+      "name": "20261202001000_branch_roles",
+      "checksums": [
+        "5e5688215646d631d07ab75f08450adc92380cd39e055bf04557985da93fea09",
+        "d8fc169e85de02395240403c88c011ac7a777d56973ceda78eacab45ee440eb4"
+      ],
+      "changes": {
+        "constraint:discount_authorization_grants:discount_authorization_grants_branch_id_fkey": "6044ce61f88db95d84f8ca0a517c3a44c04e0ff869b56d89ad10da7f0afb9b68",
+        "constraint:user_branch_roles:user_branch_roles_assigner_fkey": "3975e0c62d83ba9ec785d807a22b17b935ddb928e9f259d096bb834f22d0106c",
+        "constraint:user_branch_roles:user_branch_roles_local_role": "8f4b40e289f2ddcd3492dc932109cf20c77f1f42a7cc5a6878d5bfd504728c8f",
+        "constraint:user_branch_roles:user_branch_roles_membership_fkey": "2154e79d7f30283786e83a9a6d924022f6b868149589458830a5f2663b3ebf75",
+        "constraint:user_branch_roles:user_branch_roles_pkey": "17423f10b819ef55836ddc371e189cfa0de67e8bcc905d313cd24b04a4bfce18",
+        "constraint:user_branch_roles:user_branch_roles_role_fkey": "a5879f14ddc281acda74bdea0d477786b7944d0ae014593eb91f268ab6a7e7ad",
+        "index:user_branch_roles:user_branch_roles_branch_code_idx": "24b6b28c8d38103b3ce46e7e7fd0791729e0b4fe35b65f28455c9dd87643c03a",
+        "index:user_branch_roles:user_branch_roles_pkey": "ec6f16b4d4851f362233a7c23493f13cb9b7fc67b9fa92db8912f4471ef33027",
+        "table:discount_authorization_grants": "34e10ce3e0fb7702f184b718126fa71c176a4c3d0395db2ac6f2724eefc625c8",
+        "table:user_branch_roles": "3c29b2fccc48fbb187eba8bf5e5090d38f05ae44d15890b6f93d8ee2a4479e76"
+      }
     }
   ],
   "legacyShape": {

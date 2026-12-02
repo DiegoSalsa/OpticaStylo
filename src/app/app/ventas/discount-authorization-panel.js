@@ -5,7 +5,7 @@ import { useState } from "react";
 import { readResponse } from "@/components/internal/internal-shell";
 import Icon from "@/components/ui/icon";
 
-export default function DiscountAuthorizationPanel({ amountCents, reason, onAuthorized }) {
+export default function DiscountAuthorizationPanel({ amountCents, branchId, reason, onAuthorized }) {
   const [authorizerEmail, setAuthorizerEmail] = useState("");
   const [authorizerPassword, setAuthorizerPassword] = useState("");
   const [error, setError] = useState("");
@@ -23,6 +23,7 @@ export default function DiscountAuthorizationPanel({ amountCents, reason, onAuth
             amountCents,
             authorizerEmail,
             authorizerPassword,
+            branchId,
             reason,
           }),
           headers: { "Content-Type": "application/json" },

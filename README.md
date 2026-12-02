@@ -90,7 +90,7 @@ Las integraciones externas se habilitan mediante variables de entorno. El proyec
 | `npm run frames:import-3d` | Analiza e importa un modelo de marco 3D |
 | `npm run frames:publish-3d` | Publica un modelo 3D previamente validado |
 
-`users:create-sales` utiliza `POS_SALES_EMAIL` y `POS_SALES_PASSWORD`. Si no se proporciona una contraseña, genera una aleatoria fuerte y la muestra una sola vez.
+`users:create-sales` utiliza `POS_SALES_EMAIL` y `POS_SALES_PASSWORD`. Define `POS_SALES_BRANCH_ID` con el UUID de la sucursal si hay más de una activa. Si no se proporciona una contraseña, genera una aleatoria fuerte y la muestra una sola vez.
 
 ## Arquitectura
 
@@ -230,6 +230,8 @@ Los 16 casos de la revisión de Taller/Docker se organizan en `tests/unit`, `tes
 ## Defensa académica
 
 Con Docker local iniciado, instala las dependencias con `npm ci` y Chromium con `npx playwright install chromium`. `npm test` y `npm run test:evaluation` ejecutan 6 pruebas unitarias, 6 de integración HTTP y 4 E2E. Integración y E2E inician su propio PostgreSQL temporal y un servidor local.
+
+Para probar autorización multisucursal y migraciones, ejecuta `npm run test:authorization` con los binarios de PostgreSQL en `PATH` o con `AUTH_TEST_POSTGRES_BIN` apuntando a su directorio. La prueba inicia su propio PostgreSQL en loopback, prueba una instalación nueva y una actualización, e inicia el servidor con datos sintéticos. Requiere el mismo Chromium de la suite de evaluación.
 
 Ejecuta un grupo con `npm run test:evaluation:unit`, `npm run test:evaluation:integration` o `npm run test:evaluation:e2e`. Añade el identificador tras `--` para ejecutar un caso, por ejemplo `npm run test:evaluation:e2e -- E2E-03`. `npm run test:unit` ejecuta solo las unitarias. `npm run test:evaluation:ui` abre los cuatro escenarios E2E en Playwright UI.
 

@@ -1,3 +1,5 @@
+import { clinicalRole } from "../auth/branch-role-access.js";
+import { retryTransaction } from "../db/retry-transaction.js";
 import { operationBranch, patientIdentityScope } from "../auth/branch-identity.js";
 import { clinicalBranchIds, requireProfessionalBranch } from "../auth/clinical-branch.js";
 import { assertBranchAccess } from "../auth/branch-access.js";
@@ -152,14 +154,7 @@ export async function getCareAssignments(query, actor) {
     const rows = await prisma.professional_profiles.findMany({
       where: {
         users_professional_profiles_user_idTousers: {
-          is_active: true, user_branches: { some: { branch_id: branchId } },
-          user_roles_user_roles_user_idTousers: {
-            some: {
-              roles: {
-                code: "CLINICAL_PROFESSIONAL"
-              }
-            }
-          }
+          is_active: true, user_branches: { some: { branch_id: branchId, ...clinicalRole } },
         }
       },
       include: {
@@ -236,40 +231,19 @@ export async function assignCare(input, actor) {
   const patientId = validatePatientId(input.patientId),
     professionalId = validateEncounterId(input.professionalId);
   const branchId = await operationBranch(actor, input.branchId);
-  await requireProfessionalBranch(professionalId, branchId);
-  const [patient, profile] = await Promise.all([prisma.patients.findFirst({
-    where: { id: patientId, ...patientIdentityScope([branchId]) },
-    select: {
-      id: true
-    }
-  }), prisma.professional_profiles.findFirst({
-    where: {
-      user_id: professionalId,
-      users_professional_profiles_user_idTousers: {
-        is_active: true,
-        user_roles_user_roles_user_idTousers: {
-          some: {
-            roles: {
-              code: "CLINICAL_PROFESSIONAL"
-            }
-          }
-        }
-      }
-    }
-  })]);
-  if (!patient || !profile) clinicalInvalid("Seleccione un paciente existente y un profesional clínico habilitado.");
   try {
-    return await prisma.clinical_care_assignments.create({
-      data: {
-        patient_id: patientId, branch_id: branchId,
-        professional_id: professionalId,
-        assigned_by: actor.userId,
-        reason
-      },
-      select: {
-        id: true
-      }
-    });
+    return await retryTransaction(prisma, async (client) => {
+      await assertBranchAccess(actor, branchId, client);
+      await requireProfessionalBranch(professionalId, branchId, client, { lock: true });
+      const patient = await client.patients.findFirst({
+        where: { id: patientId, ...patientIdentityScope([branchId]) }, select: { id: true },
+      });
+      if (!patient) clinicalInvalid("Seleccione un paciente habilitado en esta sucursal.");
+      return client.clinical_care_assignments.create({
+        data: { patient_id: patientId, branch_id: branchId, professional_id: professionalId, assigned_by: actor.userId, reason },
+        select: { id: true },
+      });
+    }, { isolationLevel: "Serializable" });
   } catch (error) {
     if (error.code === "P2002") clinicalInvalid("El paciente ya está asignado a ese profesional.", "CARE_ASSIGNMENT_EXISTS", 409);
     throw error;

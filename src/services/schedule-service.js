@@ -63,8 +63,9 @@ export async function getProfessionalSchedule(
   const findRepository = dependencies.findProfessionalById ?? findProfessionalById;
   const scheduleRepository = dependencies.getWeeklySchedule ?? getWeeklySchedule;
 
-  requirePermissions(actor, [PERMISSIONS.SCHEDULES_READ]);
   const normalizedId = validateProfessionalId(professionalId);
+  requireScheduleManagement(actor, normalizedId);
+  requirePermissions(actor, [PERMISSIONS.SCHEDULES_READ]);
   await requireProfessional(normalizedId, findRepository);
 
   return scheduleRepository(normalizedId, ...await scheduleBranch(actor, normalizedId, dependencies.branchId, dependencies.getWeeklySchedule));
@@ -96,8 +97,9 @@ export async function getProfessionalOverrides(
   const findRepository = dependencies.findProfessionalById ?? findProfessionalById;
   const listRepository = dependencies.getScheduleOverrides ?? getScheduleOverrides;
 
-  requirePermissions(actor, [PERMISSIONS.SCHEDULES_READ]);
   const normalizedId = validateProfessionalId(professionalId);
+  requireScheduleManagement(actor, normalizedId);
+  requirePermissions(actor, [PERMISSIONS.SCHEDULES_READ]);
   await requireProfessional(normalizedId, findRepository);
 
   const from = validateDateOnly(searchParams.get("from"));
@@ -111,7 +113,7 @@ export async function getProfessionalOverrides(
     });
   }
 
-  return listRepository(normalizedId, from, to, ...await scheduleBranch(actor, normalizedId, searchParams.get("branchId"), listRepository !== getScheduleOverrides && listRepository !== getScheduleBlocks));
+  return listRepository(normalizedId, from, to, ...await scheduleBranch(actor, normalizedId, searchParams.get("branchId"), dependencies.getScheduleOverrides));
 }
 
 export async function setProfessionalOverride(
@@ -196,8 +198,9 @@ export async function getProfessionalScheduleBlocks(
   const findRepository = dependencies.findProfessionalById ?? findProfessionalById;
   const listRepository = dependencies.getScheduleBlocks ?? getScheduleBlocks;
 
-  requirePermissions(actor, [PERMISSIONS.SCHEDULES_READ]);
   const normalizedId = validateProfessionalId(professionalId);
+  requireScheduleManagement(actor, normalizedId);
+  requirePermissions(actor, [PERMISSIONS.SCHEDULES_READ]);
   await requireProfessional(normalizedId, findRepository);
 
   const from = new Date(searchParams.get("from"));
@@ -211,7 +214,7 @@ export async function getProfessionalScheduleBlocks(
     });
   }
 
-  return listRepository(normalizedId, from, to, ...await scheduleBranch(actor, normalizedId, searchParams.get("branchId"), listRepository !== getScheduleOverrides && listRepository !== getScheduleBlocks));
+  return listRepository(normalizedId, from, to, ...await scheduleBranch(actor, normalizedId, searchParams.get("branchId"), dependencies.getScheduleBlocks));
 }
 
 // Eliminar o cancelar delete profesional agenda block de forma controlada y consistente

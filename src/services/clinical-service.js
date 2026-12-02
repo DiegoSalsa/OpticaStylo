@@ -1,3 +1,4 @@
+import { assertClinicalBranchAccess } from "../auth/clinical-branch.js";
 import { operationBranch } from "../auth/branch-identity.js";
 import { getAppointment } from "./appointment-service.js";
 import { requireClinicalProfessional } from "../auth/clinical-professional.js";
@@ -27,7 +28,8 @@ const responseRecord = record => ({
   }) => metadata)
 });
 async function requireAssignment(patientId, actor, branchId, statuses) {
-  if (!branchId || !(await hasClinicalAssignment(patientId, actor.userId, statuses, undefined, branchId))) clinicalInvalid("No tiene asignación clínica para ese paciente.", "CLINICAL_ACCESS_NOT_ASSIGNED", 403);
+  await assertClinicalBranchAccess(actor, branchId);
+  if (!(await hasClinicalAssignment(patientId, actor.userId, statuses, undefined, branchId))) clinicalInvalid("No tiene asignación clínica para ese paciente.", "CLINICAL_ACCESS_NOT_ASSIGNED", 403);
 }
 export async function getMedicalRecord(patientId, actor, requestedBranch) {
   await requireClinicalProfessional(actor);
@@ -56,6 +58,7 @@ export async function createEncounter(input, actor, {
   const data = validateCreateEncounterInput(input);
   if (!requestKey && !data.appointmentId) clinicalInvalid("La atención sin reserva requiere un identificador de operación.", "IDEMPOTENCY_KEY_REQUIRED");
   const branchId = data.appointmentId ? (await getAppointment(data.appointmentId, actor)).branchId : await operationBranch(actor);
+  await assertClinicalBranchAccess(actor, branchId);
   const result = await createClinicalEncounter({ ...data, branchId }, actor.userId, requestKey);
   if (!result.encounter) reasonError(result.reason);
   return responseRecord(await findClinicalEncounterById(result.encounter.id));
@@ -111,7 +114,8 @@ export async function getEncounter(encounterId, actor, {
 }
 export async function getEncounterForAppointment(appointmentId, actor) {
   await requireClinicalProfessional(actor);
-  await getAppointment(appointmentId, actor);
+  const appointment = await getAppointment(appointmentId, actor);
+  await assertClinicalBranchAccess(actor, appointment.branchId);
   const encounter = await findClinicalEncounterByAppointmentId(validateAppointmentId(appointmentId));
   if (!encounter) return null;
   return getEncounter(encounter.id, actor);
@@ -120,7 +124,7 @@ export async function updateEncounter(encounterId, input, actor) {
   await requireClinicalProfessional(actor, "medical_records.write_assigned");
   const id = validateEncounterId(encounterId),
     data = validateUpdateEncounterInput(input);
-  const result = await updateClinicalEncounter(id, data, actor.userId);
+  const result = await updateClinicalEncounter(id, data, actor.userId, actor);
   if (!result.encounter) reasonError(result.reason);
   return findClinicalEncounterById(id).then(({
     revisions,
@@ -139,7 +143,7 @@ export async function finalizeEncounter(encounterId, input, actor) {
   if (input.confirm !== true) clinicalInvalid("Confirme la finalización profesional de la atención.");
   const result = await finalizeClinicalEncounter(validateEncounterId(encounterId), actor.userId, new Date(), {
     expectedVersion: clinicalVersion(input.expectedVersion)
-  });
+  }, actor);
   if (!result.encounter) reasonError(result.reason);
   return getEncounter(result.encounter.id, actor);
 }

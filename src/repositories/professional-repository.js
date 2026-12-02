@@ -1,3 +1,6 @@
+import { lockProfessionalEligibility } from "../auth/clinical-branch.js";
+import { retryTransaction } from "../db/retry-transaction.js";
+import { clinicalRole } from "../auth/branch-role-access.js";
 import { prisma } from "../db/prisma.js";
 
 const userRelation = "users_professional_profiles_user_idTousers";
@@ -28,7 +31,7 @@ export async function createProfessionalProfile(profileData, actorUserId) {
       where: {
         id: profileData.userId,
         is_active: true,
-        user_roles_user_roles_user_idTousers: { some: { roles: { code: "CLINICAL_PROFESSIONAL" } } },
+        user_branches: { some: { branches: { is_active: true }, ...clinicalRole } },
       },
     });
     if (!clinicalUser) return null;
@@ -47,12 +50,18 @@ export async function createProfessionalProfile(profileData, actorUserId) {
 }
 
 function professionalScope(branchIds) {
-  return branchIds ? { [userRelation]: { is_active: true, user_branches: { some: { branch_id: { in: branchIds } } } } } : {};
+  return { [userRelation]: {
+    is_active: true,
+    user_branches: { some: {
+      ...(branchIds && { branch_id: { in: branchIds } }),
+      branches: { is_active: true }, ...clinicalRole,
+    } },
+  } };
 }
 
 export async function findProfessionalById(professionalId, branchIds) {
   return mapProfessional(await prisma.professional_profiles.findFirst({
-    include: includeUser, where: { user_id: professionalId, ...professionalScope(branchIds) },
+    include: includeUser, where: { user_id: professionalId, ...(branchIds !== undefined && professionalScope(branchIds)) },
   }));
 }
 
@@ -70,14 +79,19 @@ export async function listProfessionalProfiles(branchIds) {
 }
 
 export async function updateProfessionalProfile(professionalId, profileData, actorUserId) {
-  const result = await prisma.professional_profiles.updateMany({
-    data: {
-      appointment_duration_minutes: profileData.appointmentDurationMinutes,
-      is_bookable: profileData.isBookable,
-      slot_interval_minutes: profileData.slotIntervalMinutes,
-      updated_by: actorUserId,
-    },
-    where: { user_id: professionalId },
-  });
-  return result.count ? findProfessionalById(professionalId) : null;
+  return retryTransaction(prisma, async (client) => {
+    await lockProfessionalEligibility(client, professionalId, true);
+    const result = await client.professional_profiles.updateMany({
+      data: {
+        appointment_duration_minutes: profileData.appointmentDurationMinutes,
+        is_bookable: profileData.isBookable,
+        slot_interval_minutes: profileData.slotIntervalMinutes,
+        updated_by: actorUserId,
+      },
+      where: { user_id: professionalId },
+    });
+    return result.count ? mapProfessional(await client.professional_profiles.findUnique({
+      where: { user_id: professionalId }, include: includeUser,
+    })) : null;
+  }, { isolationLevel: "Serializable" });
 }

@@ -148,6 +148,7 @@ export default function PosTicketPanel({ model, onQuotation }) {
                 <p>Pendiente de aprobación comercial.</p>
                 <DiscountAuthorizationPanel
                   amountCents={Number(discountCents)}
+                  branchId={model.branchId}
                   onAuthorized={setDiscountAuthorization}
                   reason={discountReason}
                 />

@@ -85,8 +85,8 @@ function validateLoginPassword(value) {
   return value;
 }
 
-function validateRoles(value) {
-  if (!Array.isArray(value) || value.length === 0) {
+export function validateRoles(value, { allowEmpty = false } = {}) {
+  if (!Array.isArray(value) || !allowEmpty && value.length === 0) {
     throwValidationError("Debe asignar al menos un rol al usuario.");
   }
 
@@ -158,7 +158,7 @@ export function validateUpdateUserInput(input, currentUser) {
       ? validateName(input.lastName, "El apellido")
       : currentUser.lastName,
     password: Object.hasOwn(input, "password") ? validatePassword(input.password) : null,
-    roles: Object.hasOwn(input, "roles") ? validateRoles(input.roles) : currentUser.roles,
+    roles: Object.hasOwn(input, "roles") ? validateRoles(input.roles, { allowEmpty: true }) : currentUser.roles,
   };
 }
 

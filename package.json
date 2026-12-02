@@ -36,7 +36,8 @@
     "db:audit": "node scripts/db-audit.mjs",
     "staging:preflight": "node scripts/staging-preflight.mjs",
     "db:reconciliation": "node scripts/db-reconciliation.mjs",
-    "test:unit": "node scripts/run-evaluation.mjs unit"
+    "test:unit": "node scripts/run-evaluation.mjs unit",
+    "test:authorization": "node scripts/run-authorization-tests.mjs"
   },
   "engines": {
     "node": ">=20.9.0"

@@ -1,3 +1,4 @@
+import { operationBranch } from "../auth/branch-identity.js";
 import { createHash } from "node:crypto";
 import { verifyPassword } from "../auth/password.js";
 import { PERMISSIONS } from "../auth/permissions.js";
@@ -90,7 +91,7 @@ function unwrap(result) {
   return result.sale;
 }
 
-async function authorizeDiscountRequest(input, actor, dependencies) {
+async function authorizeDiscountRequest(input, actor, dependencies, branchId) {
   const findAuthorizer = dependencies.findDiscountAuthorizer ?? findUserForPermissionAuthorization;
   const passwordVerifier = dependencies.verifyPassword ?? verifyPassword;
   const beginAttempt = dependencies.beginDiscountAuthorizationAttempt
@@ -115,6 +116,7 @@ async function authorizeDiscountRequest(input, actor, dependencies) {
     authorizer = await findAuthorizer(
       input.authorizerEmail,
       PERMISSIONS.SALES_DISCOUNTS_AUTHORIZE,
+      branchId,
     );
     const passwordIsValid = authorizer
       ? await passwordVerifier(input.authorizerPassword, authorizer.passwordHash)
@@ -161,13 +163,15 @@ export async function createSale(input, actor, dependencies = {}) {
 export async function grantDiscountAuthorization(input, actor, dependencies = {}) {
   requirePermissions(actor, [PERMISSIONS.SALES_CREATE]);
   const request = validateDiscountAuthorizationInput(input);
-  const authorizedBy = await authorizeDiscountRequest(request, actor, dependencies);
+  const branchId = dependencies.createDiscountAuthorizationGrant ? input.branchId : await operationBranch(actor, input.branchId);
+  const authorizedBy = await authorizeDiscountRequest(request, actor, dependencies, branchId);
   const currentDate = dependencies.currentDate ?? new Date();
   const expiresAt = new Date(currentDate.getTime() + 5 * 60 * 1000);
   return (dependencies.createDiscountAuthorizationGrant
     ?? createDiscountAuthorizationGrant)({
     amountCents: request.amountCents,
     authorizedBy,
+    branchId,
     expiresAt,
     reason: request.reason,
     requestedBy: actor.userId,

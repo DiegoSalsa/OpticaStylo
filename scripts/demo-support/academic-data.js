@@ -20,8 +20,13 @@ export function requireAcademicIsolation() {
 
 export async function actorFor(userId) {
   requireAcademicIsolation();
-  const roleRows = await prisma.user_roles.findMany({where:{user_id:userId},include:{roles:{include:{role_permissions:{include:{permissions:true}}}}}});
-  return { userId, roles:roleRows.map((row)=>row.roles.code), permissions:[...new Set(roleRows.flatMap((row)=>row.roles.role_permissions.map((permission)=>permission.permissions.code)))] };
+  const global = userId === ids.admin;
+  const roles = global
+    ? await prisma.roles.findMany({ where: { code: "ADMIN" }, include: { role_permissions: { include: { permissions: true } } } })
+    : (await prisma.user_branch_roles.findMany({ where: { user_id: userId, branch_id: ids.branch },
+      include: { roles: { include: { role_permissions: { include: { permissions: true } } } } } })).map(({ roles }) => roles);
+  return { userId, activeBranchId: global ? null : ids.branch, roles: roles.map(({ code }) => code),
+    permissions: [...new Set(roles.flatMap((role) => role.role_permissions.map(({ permissions }) => permissions.code)))] };
 }
 
 export async function seedAcademicData() {
@@ -34,8 +39,11 @@ export async function seedAcademicData() {
   for(const [id,role,firstName] of [[ids.admin,"ADMIN","Administrador"],[ids.sales,"SALES","Ventas"],[ids.professional,"CLINICAL_PROFESSIONAL","Profesional"],[ids.otherProfessional,"CLINICAL_PROFESSIONAL","ProfesionalAjeno"]]) {
     const email = `academic-${firstName.toLowerCase()}@example.invalid`;
     await prisma.users.upsert({where:{id},update:{},create:{id,email,password_hash:passwordHash,first_name:firstName,last_name:"Demostración"}});
-    const storedRole = await prisma.roles.findUnique({where:{code:role}});
-    await prisma.user_roles.upsert({where:{user_id_role_id:{user_id:id,role_id:storedRole.id}},update:{},create:{user_id:id,role_id:storedRole.id}});
+    if (role === "ADMIN") {
+      const storedRole = await prisma.roles.findUniqueOrThrow({ where: { code: role } });
+      await prisma.user_roles.upsert({ where: { user_id_role_id: { user_id: id, role_id: storedRole.id } },
+        update: {}, create: { user_id: id, role_id: storedRole.id } });
+    }
   }
   await prisma.branches.upsert({ where: { id: ids.branch }, update: {}, create: {
     id: ids.branch, code: "ACADEMIC-CLINICAL", name: "Sucursal clínica de pruebas", information_source: "Datos sintéticos",
@@ -43,6 +51,8 @@ export async function seedAcademicData() {
   for(const id of [ids.sales,ids.professional,ids.otherProfessional]) {
     const key = { user_id: id, branch_id: ids.branch };
     await prisma.user_branches.upsert({ where: { user_id_branch_id: key }, update: {}, create: key });
+    const branchRole = { ...key, role_code: id === ids.sales ? "SALES" : "CLINICAL_PROFESSIONAL" };
+    await prisma.user_branch_roles.upsert({ where: { user_id_branch_id_role_code: branchRole }, create: branchRole, update: {} });
   }
   for(const id of [ids.professional,ids.otherProfessional]) {
     await prisma.professional_profiles.upsert({where:{user_id:id},update:{},create:{user_id:id,appointment_duration_minutes:30,slot_interval_minutes:30,created_by:ids.admin,updated_by:ids.admin}});

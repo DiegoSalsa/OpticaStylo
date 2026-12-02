@@ -1,4 +1,4 @@
-import { requireProfessionalBranch } from "../auth/clinical-branch.js";
+import { assertClinicalBranchAccess, requireProfessionalBranch } from "../auth/clinical-branch.js";
 import { prisma } from "../db/prisma.js";
 import { Prisma } from "@prisma/client";
 import { createHash } from "node:crypto";
@@ -214,11 +214,12 @@ export async function findClinicalEncounterByAppointmentId(appointmentId){
   const row=await prisma.clinical_encounters.findUnique({where:{appointment_id:appointmentId},select:{id:true}});
   return row?findClinicalEncounterById(row.id):null;
 }
-export async function updateClinicalEncounter(id,input,actorId) {
+export async function updateClinicalEncounter(id,input,actorId,actor) {
   return retryTransaction(prisma,async(client)=>{
     await client.$queryRaw`SELECT id FROM clinical_encounters WHERE id=${id}::uuid FOR UPDATE`;
     const row=await client.clinical_encounters.findUnique({where:{id}});
     if(!row)return {encounter:null,reason:"NOT_FOUND"};
+    if (actor) await assertClinicalBranchAccess(actor, row.branch_id, client);
     if(row.professional_id!==actorId||!await hasClinicalAssignment(row.patient_id, actorId, undefined, client, row.branch_id))return {encounter:null,reason:"NOT_ASSIGNED"};
     if(row.status!=="DRAFT")return {encounter:null,reason:"FINALIZED"};
     if(row.record_version!==input.expectedVersion)versionConflict();
@@ -233,11 +234,12 @@ export async function updateClinicalEncounter(id,input,actorId) {
     return {encounter:await findEncounterWithClient(client,id),reason:null};
   },{isolationLevel:"Serializable"});
 }
-export async function finalizeClinicalEncounter(id,actorId,finalizedAt,input) {
+export async function finalizeClinicalEncounter(id,actorId,finalizedAt,input,actor) {
   return retryTransaction(prisma,async(client)=>{
     await client.$queryRaw`SELECT id FROM clinical_encounters WHERE id=${id}::uuid FOR UPDATE`;
     const row=await client.clinical_encounters.findUnique({where:{id},include:{appointments:true}});
     if(!row)return {encounter:null,reason:"NOT_FOUND"};
+    if (actor) await assertClinicalBranchAccess(actor, row.branch_id, client);
     if(row.professional_id!==actorId||!await hasClinicalAssignment(row.patient_id, actorId, undefined, client, row.branch_id))return {encounter:null,reason:"NOT_ASSIGNED"};
     if(row.status==="FINALIZED")return {encounter:await findEncounterWithClient(client,id),reason:null};
     if(row.record_version!==input.expectedVersion)versionConflict();

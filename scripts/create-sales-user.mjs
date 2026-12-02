@@ -6,6 +6,7 @@ loadProjectEnvironment();
 
 const { PERMISSIONS } = await import("../src/auth/permissions.js");
 const { prisma, disconnectPrisma } = await import("../src/db/prisma.js");
+const { configureStaffBranch } = await import("../src/repositories/user-repository.js");
 const { createUser, updateUser } = await import("../src/services/user-service.js");
 
 const email = (process.env.POS_SALES_EMAIL ?? "ventas.pos@opticastylo.cl")
@@ -29,6 +30,7 @@ try {
 
   const actor = {
     permissions: [
+      PERMISSIONS.BRANCHES_ACCESS_ALL,
       PERMISSIONS.USERS_CREATE,
       PERMISSIONS.USERS_UPDATE,
       PERMISSIONS.USERS_DEACTIVATE,
@@ -36,17 +38,20 @@ try {
     ],
     userId: admin.id,
   };
-  const existing = await prisma.users.findFirst({ select: { id: true }, where: { email } });
-  const input = {
-    email,
-    firstName: "Ventas",
-    lastName: "POS",
-    password,
-    roles: ["SALES"],
-  };
-  const user = existing
-    ? await updateUser(existing.id, { ...input, isActive: true }, actor)
-    : await createUser(input, actor);
+  const branchId = process.env.POS_SALES_BRANCH_ID?.trim();
+  const branches = await prisma.branches.findMany({ where: { is_active: true, ...(branchId && { id: branchId }) }, select: { id: true } });
+  if (branches.length !== 1) throw new Error("Indique POS_SALES_BRANCH_ID con el identificador de una sucursal activa.");
+  const selected = branches[0].id;
+  const existing = await prisma.users.findFirst({ where: { email }, select: { id: true } });
+  const input = { email, firstName: "Ventas", lastName: "POS", password };
+  let user;
+  if (existing) {
+    user = await updateUser(existing.id, { ...input, isActive: true }, actor);
+    const membership = user.branchAssignments.find((entry) => entry.branchId === selected);
+    await configureStaffBranch(existing.id, selected, [...new Set([...(membership?.roles ?? []), "SALES"])], admin.id);
+  } else {
+    user = await createUser({ ...input, branchId: selected, roles: ["SALES"] }, actor);
+  }
 
   console.log(JSON.stringify({
     email: user.email,

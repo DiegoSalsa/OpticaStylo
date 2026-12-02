@@ -123,7 +123,7 @@ export default function InternalShell({ children }) {
       <div className="internal-content"><header className="internal-topbar"><Link aria-label="Ir al dashboard" className="internal-topbar__brand" href="/app"><BrandLogo compact /></Link><nav aria-label="Accesos rápidos"><Link href="/" target="_blank">Ver tienda</Link><span>{new Intl.DateTimeFormat("es-CL", { dateStyle: "medium", timeZone: "America/Santiago" }).format(new Date())}</span><button className="internal-topbar__logout" onClick={logout} type="button">Cerrar sesión</button></nav></header><main className="internal-main"><ActorContext.Provider value={actor}>
         {actor?.branches?.length > 0 && <label className="field"><span>Sucursal activa</span>
           <select value={actor.activeBranchId ?? ""} onChange={changeBranch} disabled={branchSaving}>
-            <option value="">{hasGlobalBranchAccess(actor) ? "Vista general" : "Sucursales autorizadas"}</option>
+            <option value="">{hasGlobalBranchAccess(actor) ? "Vista general" : "Selecciona una sucursal"}</option>
             {actor.branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
           </select>
         </label>}

@@ -1,3 +1,6 @@
+import { BRANCH_ROLES } from "../auth/branch-role-access.js";
+import { configureStaffBranch } from "../repositories/user-repository.js";
+import { validateRoles } from "../validations/user-validation.js";
 import { createHash } from "node:crypto";
 import { prisma } from "../db/prisma.js";
 import { retryTransaction } from "../db/retry-transaction.js";
@@ -173,11 +176,11 @@ export async function configureInventoryBranch(input, actor) {
   if (input.action === "ASSIGN") {
     const branchId = inventoryId(input.branchId), userId = inventoryId(input.userId);
     await assertBranch(prisma, branchId);
-    if (input.remove === true) { await prisma.user_branches.deleteMany({ where: { user_id: userId, branch_id: branchId } }); return { assigned: false }; }
-    const user = await prisma.users.findUnique({ where: { id: userId } });
-    if (!user?.is_active) inventoryError("USER_NOT_FOUND", "No se encontró el empleado activo.", 404);
-    await prisma.user_branches.upsert({ where: { user_id_branch_id: { user_id: userId, branch_id: branchId } }, create: { user_id: userId, branch_id: branchId }, update: {} });
-    return { assigned: true };
+    const roles = input.remove === true ? [] : validateRoles(input.roles);
+    if (roles.some((role) => !BRANCH_ROLES.includes(role))) {
+      inventoryError("INVALID_BRANCH_ROLES", "La asignación requiere roles de sucursal.", 400);
+    }
+    return configureStaffBranch(userId, branchId, roles, actor.userId);
   }
   if (input.action === "LINK_CUSTOMER" || input.action === "LINK_PATIENT") {
     const branchId = inventoryId(input.branchId), identityId = inventoryId(input.identityId);

@@ -137,7 +137,7 @@ export async function createAppointment(appointmentData, actorUserId, options = 
   return retryTransaction(prisma, async (client) => {
     if (options.actor) {
       await assertBranchAccess(options.actor, appointmentData.branchId, client);
-      await requireProfessionalBranch(appointmentData.professionalId, appointmentData.branchId, client);
+      await requireProfessionalBranch(appointmentData.professionalId, appointmentData.branchId, client, { lock: true, bookable: true });
       if (!await client.patients.findFirst({ where: { id: appointmentData.patientId, ...patientIdentityScope([appointmentData.branchId]) }, select: { id: true } })) {
         throw new AppError({ code: "PATIENT_NOT_FOUND", message: "No se encontró el paciente.", status: 404 });
       }
@@ -175,7 +175,7 @@ function dateOnly(value) {
 export async function createPublicBooking(bookingData, options = {}) {
   // Crear reservas públicas y sus pacientes dentro de una transacción serializable
   return retryTransaction(prisma, async (client) => {
-    if (bookingData.branchId) await requireProfessionalBranch(bookingData.professionalId, bookingData.branchId, client);
+    if (bookingData.branchId) await requireProfessionalBranch(bookingData.professionalId, bookingData.branchId, client, { lock: true, bookable: true });
     const conflict = await findCollision(client, bookingData);
     if (conflict) return { appointment: null, conflict };
     let patient = await client.patients.findUnique({ where: { rut: bookingData.patient.rut } });
@@ -251,7 +251,7 @@ export async function updateAppointment(appointmentId, changes, actorUserId, act
     const rescheduled = professionalChanged || timeChanged;
     let emails;
     if (rescheduled) {
-      if (current.branch_id) await requireProfessionalBranch(newProfessionalId, current.branch_id, client);
+      if (current.branch_id) await requireProfessionalBranch(newProfessionalId, current.branch_id, client, { lock: true, bookable: true });
       const conflict = await findCollision(client, {
         branchId: current.branch_id, professionalId: newProfessionalId, startAt: newStartAt, endAt: newEndAt,
       }, appointmentId);
@@ -355,7 +355,7 @@ export async function updateCustomerAppointment(accountId, id, { expectedStart, 
       return { reason: "STALE" };
     }
     if (customerAppointmentChangeDeadline(current.start_at, noticeHours) <= now) return { reason: "CLOSED" };
-    if (slot && current.branch_id) await requireProfessionalBranch(current.professional_id, current.branch_id, client);
+    if (slot && current.branch_id) await requireProfessionalBranch(current.professional_id, current.branch_id, client, { lock: true, bookable: true });
     if (slot && await findCollision(client, {
       ...slot, branchId: current.branch_id, professionalId: current.professional_id,
     }, id)) return { reason: "SLOT_TAKEN" };

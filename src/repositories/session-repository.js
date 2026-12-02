@@ -1,4 +1,6 @@
-import { assertBranchAccess, authorizedBranchIds, branchAccessDenied } from "../auth/branch-access.js";
+import { activeMembershipWhere, assignedBranchIds, branchAccessDenied } from "../auth/branch-access.js";
+import { hasGlobalBranchAccess, PERMISSIONS } from "../auth/permissions.js";
+import { ROLES } from "../auth/roles.js";
 import { prisma } from "../db/prisma.js";
 
 export async function findActiveSessionByTokenHash(tokenHash) {
@@ -30,16 +32,28 @@ export async function findActiveSessionByTokenHash(tokenHash) {
       data: { last_used_at: now }, where: { id: session.id, revoked_at: null, last_used_at: { lt: activityThreshold } },
     });
   }
-  const roles = session.users.user_roles_user_roles_user_idTousers.map((item) => item.roles.code);
-  const permissions = [...new Set(session.users.user_roles_user_roles_user_idTousers
-    .flatMap((item) => item.roles.role_permissions.map((entry) => entry.permissions.code)))];
-  const actor = { permissions, userId: session.user_id };
-  let activeBranchId = null;
-  if (session.active_branch_id) {
-    const branch = await client.branches.findFirst({ where: { id: session.active_branch_id, is_active: true }, select: { id: true } });
-    const allowed = branch ? await authorizedBranchIds(actor, client) : [];
-    if (branch && (!allowed || allowed.includes(branch.id))) activeBranchId = branch.id;
-  }
+  const globalRoles = session.users.user_roles_user_roles_user_idTousers
+    .map((item) => item.roles).filter((role) => role.code === ROLES.ADMIN);
+  const globalPermissions = globalRoles.flatMap((role) => role.role_permissions.map((entry) => entry.permissions.code));
+  const global = hasGlobalBranchAccess({ permissions: globalPermissions });
+  const memberships = await client.user_branches.findMany({
+    where: activeMembershipWhere(session.user_id),
+    include: { branch_roles: { include: { roles: { include: { role_permissions: { include: { permissions: true } } } } } } },
+  });
+  const storedBranch = session.active_branch_id;
+  const selected = memberships.find((row) => row.branch_id === storedBranch)
+    ?? (!global && memberships.length === 1 ? memberships[0] : null);
+  let activeBranchId = selected?.branch_id ?? null;
+  if (global && !activeBranchId && storedBranch && await client.branches.findFirst({
+    where: { id: storedBranch, is_active: true }, select: { id: true },
+  })) activeBranchId = storedBranch;
+  const scopedRoles = selected?.branch_roles.map((entry) => entry.roles) ?? [];
+  const roles = [...globalRoles, ...scopedRoles].map((role) => role.code);
+  const permissions = [...new Set([
+    ...globalPermissions,
+    ...scopedRoles.flatMap((role) => role.role_permissions.map((entry) => entry.permissions.code))
+      .filter((code) => code !== PERMISSIONS.BRANCHES_ACCESS_ALL),
+  ])];
   return {
     activeBranchId, email: session.users.email, expiresAt: session.expires_at, permissions, roles,
     sessionId: session.id, userId: session.user_id,
@@ -49,7 +63,8 @@ export async function findActiveSessionByTokenHash(tokenHash) {
 export async function selectActiveBranch(actor, branchId) {
   return prisma.$transaction(async (client) => {
     if (branchId) {
-      await assertBranchAccess(actor, branchId, client);
+      const assigned = await assignedBranchIds(actor, client);
+      if (assigned && !assigned.includes(branchId)) throw branchAccessDenied();
       if (!await client.branches.findFirst({ where: { id: branchId, is_active: true }, select: { id: true } })) throw branchAccessDenied();
     }
     const result = await client.user_sessions.updateMany({

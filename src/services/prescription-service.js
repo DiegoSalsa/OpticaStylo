@@ -187,9 +187,9 @@ export async function getPrescription(
   if (!dependencies.findPrescriptionById) {
     if (!prescription.branchId) throwPrescriptionNotFound();
     await assertBranchAccess(actor, prescription.branchId);
-    if (!canReadAssigned && !await findPatientById(prescription.patient.id, { ...actor, activeBranchId: prescription.branchId })) throwPrescriptionNotFound();
   }
-  const assigned = canReadAssigned
+  const inClinicalBranch = dependencies.hasClinicalAssignment || prescription.branchId === actor.activeBranchId;
+  const assigned = canReadAssigned && inClinicalBranch
     ? await assignmentRepository(prescription.patient.id, actor.userId, ...(dependencies.hasClinicalAssignment ? [] : [undefined, undefined, prescription.branchId]))
     : false;
 
@@ -205,6 +205,8 @@ export async function getPrescription(
   }
 
   if (canReadForSale) {
+    if (!dependencies.findPrescriptionById
+      && !await findPatientById(prescription.patient.id, { ...actor, activeBranchId: prescription.branchId })) throwPrescriptionNotFound();
     if (
       prescription.status !== "ACTIVE" ||
       prescription.encounterStatus !== "FINALIZED"
@@ -263,19 +265,21 @@ export async function getPrescriptionList(
   if(canReadAssigned&&!dependencies.hasClinicalAssignment)await requireClinicalProfessional(actor,PERMISSIONS.PRESCRIPTIONS_READ_ASSIGNED);
 
   const branchId = dependencies.listPrescriptionsByPatientId ? undefined : await operationBranch(actor, searchParams.get("branchId"));
-  if (!dependencies.listPrescriptionsByPatientId && !canReadAssigned
-    && !await findPatientById(query.patientId, { ...actor, activeBranchId: branchId })) throwPrescriptionNotFound();
-  if (canReadAssigned) {
+  const inClinicalBranch = dependencies.hasClinicalAssignment || branchId === actor.activeBranchId;
+  if (canReadAssigned && inClinicalBranch) {
     assigned = await assignmentRepository(query.patientId, actor.userId, ...(dependencies.hasClinicalAssignment ? [] : [undefined, undefined, branchId]));
 
-    if (!assigned && !canReadForSale) {
-      throw new AppError({
-        code: "CLINICAL_ACCESS_NOT_ASSIGNED",
-        message: "El paciente no está asignado al profesional autenticado.",
-        status: 403,
-      });
-    }
   }
+
+  if (!assigned && !canReadForSale) {
+    throw new AppError({
+      code: "CLINICAL_ACCESS_NOT_ASSIGNED",
+      message: "El paciente no está asignado al profesional autenticado.",
+      status: 403,
+    });
+  }
+  if (!assigned && !dependencies.listPrescriptionsByPatientId
+    && !await findPatientById(query.patientId, { ...actor, activeBranchId: branchId })) throwPrescriptionNotFound();
 
   const prescriptions = await listRepository(query.patientId, ...(dependencies.listPrescriptionsByPatientId ? [] : [branchId]));
 

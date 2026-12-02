@@ -60,10 +60,8 @@ try {
       email: "profesional-demo@example.invalid", password_hash: await passwordHash("profesional"),
       first_name: "Profesional", last_name: "Demo",
     } });
-    for (const [user, code] of [[admin, "ADMIN"], [professional, "CLINICAL_PROFESSIONAL"]]) {
-      const role = await db.roles.findUniqueOrThrow({ where: { code } });
-      await db.user_roles.create({ data: { user_id: user.id, role_id: role.id } });
-    }
+    const adminRole = await db.roles.findUniqueOrThrow({ where: { code: "ADMIN" } });
+    await db.user_roles.create({ data: { user_id: admin.id, role_id: adminRole.id } });
     await db.professional_profiles.create({ data: {
       user_id: professional.id, appointment_duration_minutes: 60, slot_interval_minutes: 60,
       created_by: admin.id, updated_by: admin.id,
@@ -74,10 +72,11 @@ try {
       code: "DEMO-CENTRO", name: "Sucursal Demo Centro", address: "Calle de Demostración 100",
       information_source: "Datos sintéticos de Docker", pickup_enabled: true,
     } });
-    const branchContext = academic ? { branch_id: branch.id } : {};
-    if (academic) {
-      await db.user_branches.create({ data: { user_id: professional.id, branch_id: branch.id } });
-    }
+    const branchContext = { branch_id: branch.id };
+    await db.user_branches.create({ data: {
+      user_id: professional.id, ...branchContext,
+      branch_roles: { create: { role_code: "CLINICAL_PROFESSIONAL" } },
+    } });
     await db.professional_weekly_schedules.createMany({
       data: Array.from({ length: 7 }, (_, day_of_week) => ({
         professional_id: professional.id, day_of_week, ...branchContext,

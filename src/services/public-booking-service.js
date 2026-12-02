@@ -1,3 +1,4 @@
+import { clinicalRole } from "../auth/branch-role-access.js";
 import { prisma } from "../db/prisma.js";
 import { inventoryId } from "../validations/inventory-validation.js";
 import { formatInTimeZone } from "date-fns-tz";
@@ -43,7 +44,7 @@ function throwUnavailableSlot() {
 
 async function publicLocations(ids) {
   const rows = await prisma.user_branches.findMany({
-    where: { user_id: { in: ids }, branches: { is_active: true }, users: { is_active: true,
+    where: { user_id: { in: ids }, branches: { is_active: true }, ...clinicalRole, users: { is_active: true,
       professional_profiles_professional_profiles_user_idTousers: { is: { is_bookable: true } },
     } },
     select: { user_id: true, branches: { select: { id: true, name: true } } },

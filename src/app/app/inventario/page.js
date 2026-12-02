@@ -64,17 +64,61 @@ function StockBrowser({ branchId, branches, revision, hidden, onManage }) {
   </div>;
 }
 
+const staffRoles = [
+  ["BRANCH_ADMIN", "Administración de sucursal"], ["CLINICAL_PROFESSIONAL", "Profesional clínico"], ["SALES", "Ventas"],
+];
+
+function StaffBranchForm({ branches, busy, onSave, users }) {
+  const [userId, setUserId] = useState("");
+  const [branchId, setBranchId] = useState("");
+  const [remove, setRemove] = useState(false);
+  const assigned = users.find(({ id }) => id === userId)?.branchAssignments
+    .find((entry) => entry.branchId === branchId)?.roles ?? [];
+  return (
+    <form className="management-fields" onSubmit={async (event) => {
+      event.preventDefault();
+      const form = new FormData(event.currentTarget);
+      await onSave({ action: "ASSIGN", userId, branchId, remove, roles: form.getAll("roles") }, "Asignación actualizada.");
+    }}>
+      <label className="field"><span>Empleado</span>
+        <select required value={userId} onChange={(event) => setUserId(event.target.value)}>
+          <option value="">Selecciona un empleado</option>
+          {users.map((user) => <option key={user.id} value={user.id}>{user.email}</option>)}
+        </select>
+      </label>
+      <label className="field"><span>Sucursal del empleado</span>
+        <select required value={branchId} onChange={(event) => setBranchId(event.target.value)}>
+          <option value="">Selecciona una sucursal</option>
+          {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+        </select>
+      </label>
+      <fieldset key={userId + ":" + branchId + ":" + assigned.join("|")} disabled={remove || busy}>
+        <legend>Roles en esta sucursal</legend>
+        {staffRoles.map(([code, label]) => (
+          <label key={code}><input defaultChecked={assigned.includes(code)} name="roles" type="checkbox" value={code} /> {label}</label>
+        ))}
+      </fieldset>
+      <label><input checked={remove} onChange={(event) => setRemove(event.target.checked)} type="checkbox" /> Retirar esta asignación</label>
+      <button className="app-button" disabled={busy} type="submit">Guardar asignación</button>
+    </form>
+  );
+}
+
 function BranchAdministration({ branches, busy, mutate, onSaved }) {
   const [feedback, setFeedback] = useState(null);
-  const { data, error } = useInventoryRead("/api/users?pageSize=100", 0);
+  const [staffRevision, setStaffRevision] = useState(0);
+  const { data, error } = useInventoryRead("/api/users?pageSize=100", staffRevision);
   const users = data?.items ?? [];
   async function save(body, message) {
     const result = await mutate("/api/inventory/branches", body);
     if (!result) return;
     setFeedback(result.error ? { error: result.error.message } : { notice: message });
-    if (!result.error) onSaved();
+    if (!result.error) {
+      setStaffRevision((current) => current + 1);
+      onSaved();
+    }
   }
-  return <section className="app-card inventory-panel"><details><summary>Configurar sucursales y permisos</summary>{error && <p role="alert">{error}</p>}{feedback?.error && <p role="alert">{feedback.error}</p>}{feedback?.notice && <p role="status">{feedback.notice}</p>}<h2>Datos de la sucursal</h2><form className="management-fields" onSubmit={async (event) => { event.preventDefault(); const values = Object.fromEntries(new FormData(event.currentTarget)); await save({ ...values, pickupEnabled: values.pickupEnabled === "on" }, "Sucursal guardada."); }}><label className="field"><span>Sucursal a configurar</span><select name="id" defaultValue=""><option value="">Crear otra sucursal confirmada</option>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>{[["code","Código (para nuevas sucursales)"],["name","Nombre confirmado"],["address","Dirección"],["informationSource","Fuente de confirmación"]].map(([name,label]) => <label className="field" key={name}><span>{label}</span><input name={name} required={["name","informationSource"].includes(name)} maxLength={name === "code" ? 80 : name === "name" ? 200 : 500} /></label>)}<label><input type="checkbox" name="pickupEnabled" />Habilitada para retiro de pedidos</label><button className="app-button" disabled={busy} type="submit">Guardar sucursal</button></form><h2>Asignar empleado a una sucursal</h2><form className="management-fields" onSubmit={async (event) => { event.preventDefault(); const values = Object.fromEntries(new FormData(event.currentTarget)); await save({ ...values, action: "ASSIGN", remove: values.remove === "on" }, "Asignación actualizada."); }}><label className="field"><span>Empleado</span><select required name="userId"><option value="">Selecciona un empleado</option>{users.map((user) => <option key={user.id} value={user.id}>{user.email}</option>)}</select></label><label className="field"><span>Sucursal del empleado</span><select required name="branchId">{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label><label><input type="checkbox" name="remove" />Retirar esta asignación</label><button className="app-button" disabled={busy} type="submit">Guardar asignación</button></form></details></section>;
+  return <section className="app-card inventory-panel"><details><summary>Configurar sucursales y permisos</summary>{error && <p role="alert">{error}</p>}{feedback?.error && <p role="alert">{feedback.error}</p>}{feedback?.notice && <p role="status">{feedback.notice}</p>}<h2>Datos de la sucursal</h2><form className="management-fields" onSubmit={async (event) => { event.preventDefault(); const values = Object.fromEntries(new FormData(event.currentTarget)); await save({ ...values, pickupEnabled: values.pickupEnabled === "on" }, "Sucursal guardada."); }}><label className="field"><span>Sucursal a configurar</span><select name="id" defaultValue=""><option value="">Crear otra sucursal confirmada</option>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>{[["code","Código (para nuevas sucursales)"],["name","Nombre confirmado"],["address","Dirección"],["informationSource","Fuente de confirmación"]].map(([name,label]) => <label className="field" key={name}><span>{label}</span><input name={name} required={["name","informationSource"].includes(name)} maxLength={name === "code" ? 80 : name === "name" ? 200 : 500} /></label>)}<label><input type="checkbox" name="pickupEnabled" />Habilitada para retiro de pedidos</label><button className="app-button" disabled={busy} type="submit">Guardar sucursal</button></form><h2>Asignar empleado a una sucursal</h2><StaffBranchForm branches={branches} busy={busy} onSave={save} users={users} /></details></section>;
 }
 
 export default function InventoryPage() {

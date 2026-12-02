@@ -1,8 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db/prisma.js";
 import { retryTransaction } from "../db/retry-transaction.js";
-import { assertBranchAccess } from "../auth/branch-access.js";
-import { hasGlobalBranchAccess } from "../auth/permissions.js";
+import { assertBranchAccess, assignedBranchIds, authorizedBranchIds } from "../auth/branch-access.js";
 import { AppError } from "../utils/app-error.js";
 
 export function inventoryError(code, message, status = 409) { throw new AppError({ code, message, status }); }
@@ -10,10 +9,11 @@ export const mapBranch = (row) => ({ id: row.id, code: row.code, name: row.name,
 export const mapStock = (row) => row ? { onHand: row.on_hand, reserved: row.reserved, available: row.on_hand - row.reserved, version: row.version, countedAt: row.counted_at } : { onHand: null, reserved: 0, available: null, version: null, countedAt: null };
 
 export const inventoryBranchAccess = assertBranchAccess;
-export async function listInventoryBranches(actor = null) {
+export async function listInventoryBranches(actor = null, { assigned = false } = {}) {
+  const allowed = actor ? await (assigned ? assignedBranchIds : authorizedBranchIds)(actor) : null;
   const rows = await prisma.branches.findMany({ where: {
     is_active: true,
-    ...(actor && !hasGlobalBranchAccess(actor) ? { user_branches: { some: { user_id: actor.userId } } } : {}),
+    ...(allowed && { id: { in: allowed } }),
   }, orderBy: { name: "asc" } });
   return rows.map(mapBranch);
 }

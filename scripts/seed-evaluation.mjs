@@ -18,7 +18,7 @@ try {
     await prisma.users.create({ data: {
       id, email, password_hash: passwordHash, first_name: "Evaluación", last_name: roleCode ?? "Sin permisos",
     } });
-    if (roleCode) {
+    if (roleCode === "ADMIN") {
       const role = await prisma.roles.findUniqueOrThrow({ where: { code: roleCode } });
       await prisma.user_roles.create({ data: { user_id: id, role_id: role.id } });
     }
@@ -39,7 +39,10 @@ try {
     }, { userId: data.adminId, permissions: [PERMISSIONS.BRANCHES_ACCESS_ALL] }, `revision-2-stock-${index + 1}`);
   }
   const branchId = data.branches[0].id;
-  await prisma.user_branches.create({ data: { user_id: data.professionalId, branch_id: branchId } });
+  await prisma.user_branches.create({ data: {
+    user_id: data.professionalId, branch_id: branchId,
+    branch_roles: { create: { role_code: "CLINICAL_PROFESSIONAL" } },
+  } });
   await prisma.professional_weekly_schedules.createMany({
     data: Array.from({ length: 7 }, (_, dayOfWeek) => ({
       professional_id: data.professionalId, branch_id: branchId, day_of_week: dayOfWeek,

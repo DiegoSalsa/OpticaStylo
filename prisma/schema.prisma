@@ -395,6 +395,8 @@ model discount_authorization_attempts {
 /// Esta tabla contiene restricciones CHECK que requieren tratamiento adicional en las migraciones. Consulte https://pris.ly/d/check-constraints.
 /// Entidad de datos del dominio discount authorization grants {.
 model discount_authorization_grants {
+  branch_id String? @db.Uuid
+  branch branches? @relation(fields: [branch_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   id                                                       String    @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
   requested_by                                             String    @map("requested_by") @db.Uuid
   authorized_by                                            String    @map("authorized_by") @db.Uuid
@@ -886,6 +888,7 @@ model role_permissions {
 /// Esta tabla contiene restricciones CHECK que requieren tratamiento adicional en las migraciones. Consulte https://pris.ly/d/check-constraints.
 /// Entidad de datos del dominio roles {.
 model roles {
+  user_branch_roles user_branch_roles[]
   id               Int                @id @default(autoincrement()) @map("id") @db.SmallInt
   code             String             @unique @map("code") @db.VarChar(50)
   name             String             @map("name") @db.VarChar(100)
@@ -1386,6 +1389,7 @@ model user_sessions {
 /// Este modelo contiene un índice de expresión que requiere tratamiento adicional en las migraciones. Consulte https://pris.ly/d/expression-indexes.
 /// Entidad de datos del dominio users {.
 model users {
+  branch_roles_assigned user_branch_roles[] @relation("branch_role_assigner")
   customer_commercial_events                                                                customer_commercial_events[]
   customer_commercial_notes                                                                 customer_commercial_notes[]
   customer_contact_events                                                                   customer_contact_events[]
@@ -1481,6 +1485,7 @@ model virtual_try_on_3d_assets {
 }
 
 model branches {
+  discount_authorization_grants discount_authorization_grants[]
   appointments                    appointments[]
   clinical_encounters             clinical_encounters[]
   clinical_care_assignments       clinical_care_assignments[]
@@ -1599,6 +1604,7 @@ model shipping_operations {
 }
 
 model user_branches {
+  branch_roles user_branch_roles[]
   user_id   String   @db.Uuid
   branch_id String   @db.Uuid
   users     users    @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
@@ -1606,6 +1612,21 @@ model user_branches {
 
   @@id([user_id, branch_id])
   @@index([branch_id, user_id], map: "user_branches_branch_user_idx")
+}
+
+/// Los roles con alcance de sucursal se limitan por CHECK a los roles locales.
+model user_branch_roles {
+  user_id     String        @db.Uuid
+  branch_id   String        @db.Uuid
+  role_code   String        @db.VarChar(50)
+  assigned_by String?       @db.Uuid
+  assigned_at DateTime      @default(now()) @db.Timestamptz(6)
+  membership  user_branches @relation(fields: [user_id, branch_id], references: [user_id, branch_id], onDelete: Cascade, onUpdate: NoAction, map: "user_branch_roles_membership_fkey")
+  roles       roles         @relation(fields: [role_code], references: [code], onDelete: Restrict, onUpdate: NoAction, map: "user_branch_roles_role_fkey")
+  assignedBy  users?        @relation("branch_role_assigner", fields: [assigned_by], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "user_branch_roles_assigner_fkey")
+
+  @@id([user_id, branch_id, role_code])
+  @@index([branch_id, role_code], map: "user_branch_roles_branch_code_idx")
 }
 
 model inventory_stocks {
