@@ -476,3 +476,30 @@ test("una modificación de Agenda conserva su sucursal y su responsable", async 
   assert.equal(actual.branch_id, branch.B);
   assert.equal(actual.created_by, clinician.id);
 });
+
+test("el editor de roles de un trabajador compartido conserva su sucursal de origen", async () => {
+  const baseUser = await database.users.findUniqueOrThrow({ where: { id: people.manager.id } });
+  const manager = await database.users.create({ data: {
+    first_name: "Supervisor", last_name: "Sintético", email: "admin-multisede@example.invalid", password_hash: baseUser.password_hash,
+  } });
+  const target = people.otherSales;
+  for (const branch_id of [branch.A, branch.B]) {
+    await database.user_branches.create({ data: {
+      user_id: manager.id, branch_id, branch_roles: { create: { role_code: "BRANCH_ADMIN" } },
+    } });
+  }
+  await database.user_branches.create({ data: {
+    user_id: target.id, branch_id: branch.B, branch_roles: { create: { role_code: "SALES" } },
+  } });
+  const clerk = await session(manager, branch.A);
+  const endpoint = url("users", target.id);
+  await get(clerk, endpoint);
+  await choose(clerk, branch.B);
+  await request(endpoint, { actor: clerk, method: "PATCH", status: 403, body: { branchId: branch.A, roles: ["CLINICAL_PROFESSIONAL"] } });
+  await request(endpoint, { actor: clerk, method: "PATCH", status: 400, body: { roles: ["CLINICAL_PROFESSIONAL"] } });
+  assert.deepEqual((await get(clerk, endpoint)).data.roles, ["SALES"]);
+  await choose(clerk, branch.A);
+  await request(endpoint, { actor: clerk, method: "PATCH", body: { branchId: branch.A, roles: ["CLINICAL_PROFESSIONAL"] } });
+  await choose(clerk, branch.B);
+  assert.deepEqual((await get(clerk, endpoint)).data.roles, ["SALES"]);
+});

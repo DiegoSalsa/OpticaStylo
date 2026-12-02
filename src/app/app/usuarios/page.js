@@ -98,13 +98,14 @@ export default function UsersPage() {
     saving.current = true;
     setStatus("saving");
     setNotice(null);
+    const roleBranchId = hasGlobalAccess ? form.roleBranchId : actor?.activeBranchId;
     const payload = {
       email: form.email,
       firstName: form.firstName,
       lastName: form.lastName,
       roles: form.roles,
       ...(selectedId
-        ? { isActive: form.isActive, ...(form.roleBranchId && { branchId: form.roleBranchId }) }
+        ? { isActive: form.isActive, ...(roleBranchId && { branchId: roleBranchId }) }
         : { password: form.password, ...(form.roles.some((role) => role !== "ADMIN") && { branchId: form.branchId || initialBranch }) }),
       ...(selectedId && form.password ? { password: form.password } : {}),
     };

@@ -114,10 +114,13 @@ export async function updateUser(userId, input, actor, dependencies = {}) {
   const changeRoles = Object.hasOwn(input, "roles");
   if (changeRoles && !dependencies.updateUserWithRoles) {
     const global = hasGlobalBranchAccess(actor);
-    if (!global || input.branchId) data.branchId = await operationBranch(actor, input.branchId);
     const allowed = !global ? [ROLES.SALES, ROLES.CLINICAL_PROFESSIONAL]
-      : data.branchId ? [ROLES.SALES, ROLES.CLINICAL_PROFESSIONAL, ROLES.BRANCH_ADMIN] : [ROLES.ADMIN];
+      : input.branchId ? [ROLES.SALES, ROLES.CLINICAL_PROFESSIONAL, ROLES.BRANCH_ADMIN] : [ROLES.ADMIN];
     if (data.roles.some((role) => !allowed.includes(role))) throw branchAccessDenied();
+    if (!global && !input.branchId) {
+      throw new AppError({ code: "BRANCH_REQUIRED", message: "Indique la sucursal de los roles que desea editar.", status: 400 });
+    }
+    if (input.branchId) data.branchId = await operationBranch(actor, input.branchId);
   }
   const passwordHash = data.password
     ? await (dependencies.hashPassword ?? hashPassword)(data.password)
