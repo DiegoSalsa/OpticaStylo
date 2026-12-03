@@ -42,7 +42,7 @@ test("E2E-01 · login administrativo → crear cliente → comprobar persistenci
         json: { success: false, error: { code: "INTERNAL_ERROR" } },
       }), { times: 1 });
       await page.reload();
-      await expect(page.getByRole("alert")).toHaveText("No pudimos verificar tu sesión.");
+      await expect(page.getByRole("main").getByRole("alert")).toHaveText("No pudimos verificar tu sesión.");
       await expect(page).toHaveURL(/\/app$/);
       await page.getByRole("button", { name: "Reintentar" }).click();
       await expect(page.getByRole("navigation", { name: "Navegación interna", exact: true })).toBeVisible();
