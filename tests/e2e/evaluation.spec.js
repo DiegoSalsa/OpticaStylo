@@ -36,6 +36,17 @@ test("E2E-01 · login administrativo → crear cliente → comprobar persistenci
     // Aislar la cuota persistida entre casos; el limitador real sigue habilitado.
     await database.public_request_rate_limits.deleteMany({ where: { bucket: { startsWith: "internal_login:" } } });
     await loginFromForm(page);
+    await test.step("Recuperar la sesión tras un error temporal del servidor", async () => {
+      await page.route("**/api/auth/me", (route) => route.fulfill({
+        status: 500,
+        json: { success: false, error: { code: "INTERNAL_ERROR" } },
+      }), { times: 1 });
+      await page.reload();
+      await expect(page.getByRole("alert")).toHaveText("No pudimos verificar tu sesión.");
+      await expect(page).toHaveURL(/\/app$/);
+      await page.getByRole("button", { name: "Reintentar" }).click();
+      await expect(page.getByRole("navigation", { name: "Navegación interna", exact: true })).toBeVisible();
+    });
     await test.step("Entrar a Clientes y registrar datos sintéticos", async () => {
       await page.goto("/app/clientes");
       await expect(page.getByRole("heading", { name: "Clientes", exact: true })).toBeVisible();
