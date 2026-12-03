@@ -62,7 +62,7 @@ Revisar el SQL generado por Prisma, ejecutar lint/tests/build y versionar conjun
 
 ## Vercel
 
-`postinstall` genera Prisma Client. `vercel.json` valida el schema y compila Next.js; no ejecuta DDL en Preview ni Production. Las migraciones de producción se aplican como paso operativo explícito con `npm run db:migrate`. `DATABASE_URL` es la única fuente de credenciales. La URL debe incluir los parámetros TLS/pooling requeridos por el proveedor PostgreSQL; ninguna variable de servidor se expone al navegador.
+`postinstall` genera Prisma Client. `vercel.json` valida el schema y compila Next.js. En Production también audita la base y detiene la compilación cuando quedan migraciones pendientes o el esquema no coincide con su historial. Las migraciones de producción se aplican como paso operativo explícito con `npm run db:migrate`. `DATABASE_URL` es la única fuente de credenciales. La URL debe incluir los parámetros TLS/pooling requeridos por el proveedor PostgreSQL; ninguna variable de servidor se expone al navegador.
 
 La base Neon de producción conserva dos migraciones históricas de imágenes Romano y la tabla de ejemplo de Neon. `config/migrations-neon-history.json` registra las sumas de esas migraciones, su commit de origen y los objetos verificados mediante un replay aislado. También registra la suma que Neon conserva para el baseline original. La auditoría solo acepta ese historial cuando coinciden el registro legado completo, la secuencia de Prisma y todas las firmas del esquema. Los registros originales se conservan.
 

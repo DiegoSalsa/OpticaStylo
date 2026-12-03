@@ -42,9 +42,17 @@ export default function InternalShell({ children }) {
 
   useEffect(() => {
     let active = true;
-    fetch("/api/auth/me", { cache: "no-store" }).then(readResponse)
-      .then((data) => { if (active) { setActor(data); setStatus("ready"); } })
-      .catch(() => { if (active) router.replace(`/ingresar?next=${encodeURIComponent(pathname)}`); });
+    fetch("/api/auth/me", { cache: "no-store" })
+      .then((response) => {
+        if (!active) return;
+        if (response.status === 401) {
+          router.replace(`/ingresar?next=${encodeURIComponent(pathname)}`);
+          return;
+        }
+        return readResponse(response);
+      })
+      .then((data) => { if (active && data) { setActor(data); setStatus("ready"); } })
+      .catch(() => { if (active) setStatus("error"); });
     return () => { active = false; };
   }, [pathname, router]);
 
@@ -89,6 +97,13 @@ export default function InternalShell({ children }) {
 
   if (status === "loading") {
     return <main className="internal-loading"><span className="spinner" /> Verificando sesión segura…</main>;
+  }
+
+  if (status === "error") {
+    return <main className="internal-loading"><div>
+      <p role="alert">No pudimos verificar tu sesión.</p>
+      <button className="button button--primary" onClick={() => window.location.reload()} type="button">Reintentar</button>
+    </div></main>;
   }
 
   return (
