@@ -29,6 +29,22 @@ export const RB2140_3D_GLASSES = Object.freeze({
 export const BUILT_IN_3D_GLASSES = Object.freeze([
   RB2140_3D_GLASSES,
   Object.freeze({ ...DEMO_3D_GLASSES, assetId: "demo", isDemo: true }),
+  Object.freeze({
+    assetId: "guess-gu50126-005-v0.4.0",
+    licenseCode: "OWNED_BY_OPTICA_STYLO",
+    name: "GUESS GU50126 005",
+    sku: "ROM-D1944C66DDFC799F4BF9",
+    modelUrl: "/virtual-try-on/models/guess-gu50126-005-v0.4.0.glb",
+    metadataUrl: "/virtual-try-on/models/guess-gu50126-005-v0.4.0.tryon.json",
+  }),
+  Object.freeze({
+    assetId: "guess-gu50126-052-v0.1.0",
+    licenseCode: "OWNED_BY_OPTICA_STYLO",
+    name: "GUESS GU50126 052",
+    sku: "ROM-3AFB99B904DE6ED5F436",
+    modelUrl: "/virtual-try-on/models/guess-gu50126-052-v0.1.0.glb",
+    metadataUrl: "/virtual-try-on/models/guess-gu50126-052-v0.1.0.tryon.json",
+  }),
 ]);
 
 export const FACE_LANDMARK_INDICES = Object.freeze({
